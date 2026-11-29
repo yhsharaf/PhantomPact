@@ -586,6 +586,28 @@ return function(api)
     -- (No locals of this file's own for it: the file's main function is at Lua's limit of 200.)
     game.ENEMY_SIDE, game.ENEMY_TEAM = "Faction.Enemy", 0
     game.sided = {}             -- copy's address -> { fname, faction, team }: as it stood before enemySide
+    -- (1.9.13) A copy of a summon the host's game made a helper of the players (GE_SummonFactionOverride: Faction.Player,
+    -- for good): put on that side here too, as the effect does it (the faction, its controller's team 1), and kept off
+    -- the enemy's side (enemySide). Its copy is made by its class, which stands on the enemy's.
+    game.allyCopies = {}
+    function game.allySide(actor)
+        if not valid(actor) then
+            return false
+        end
+        local ok = pcall(function()
+            local fc = game.factionOf(actor)
+            if fc then
+                fc:SetFaction({ TagName = FName("Faction.Player") })
+            end
+            local ctrl = actor:GetController()
+            if valid(ctrl) then
+                pcall(function() ctrl:BlueprintSetGenericTeamId({ TeamID = 1 }) end)
+            end
+        end)
+        local okN, fname = pcall(function() return actor:GetFName():ToString() end)
+        game.allyCopies[actor:GetAddress()] = okN and fname or true     -- (by name too: addresses are reused)
+        return ok
+    end
     function game.factionOf(actor)
         local fc = actor:GetComponentByClass(StaticFindObject("/Script/SGameCombatSystem.FactionComponent"))
         return valid(fc) and fc or nil
@@ -594,6 +616,13 @@ return function(api)
     function game.enemySide(actor)
         if not valid(actor) or game.isDead(actor) or game.aiState(actor) ~= "None" then
             return false
+        end
+        local ally = game.allyCopies[actor:GetAddress()]
+        if ally ~= nil then
+            local okN, fname = pcall(function() return actor:GetFName():ToString() end)
+            if ally == true or (okN and fname == ally) then
+                return false    -- (1.9.13: a copy of a helper of the players, game.allySide)
+            end
         end
         local ok, how = pcall(function()
             local fc = game.factionOf(actor)
@@ -1209,6 +1238,19 @@ return function(api)
         return okL and l ~= nil and l.X == 0 and l.Y == 0 and l.Z == 0
     end
 
+    -- (1.9.29) A leftover boss body (bodies.lua): one with no abilities at all while another of its class here has them, left
+    -- by this world's refresh (11-28 17:12: YouLong 2147416670 "has 0", still scaled as the boss, a second bar). By address
+    -- and name, so a new actor at that address is not taken for it.
+    game.orphans = {}           -- actor address -> its name
+    function game.isOrphan(actor, addr)
+        local mark = game.orphans[addr or actor:GetAddress()]
+        if not mark then
+            return false
+        end
+        local ok, name = pcall(function() return actor:GetFName():ToString() end)
+        return ok and name == mark
+    end
+
     -- The enemies, and their addresses in the same order.
     function game.listEnemies(fresh)
         local now = os.clock()
@@ -1221,7 +1263,7 @@ return function(api)
         end
         local out, addrs = {}, {}
         for _, ch in ipairs(FindAllOf("PBZCharacter_NPC") or {}) do
-            if not game.isPooled(ch) then
+            if not game.isPooled(ch) and not (next(game.orphans) and game.isOrphan(ch)) then
                 local addr = ch:GetAddress()
                 local enemy = knownEnemy[addr]
                 if enemy == nil then
@@ -1325,11 +1367,136 @@ return function(api)
         end
         pcall(function() bar:SetVisibility(1) end)
     end
+    -- (1.9.32) How many passive abilities a body holds (nil if unread): a boss body left by a death has none.
+    function game.passiveCount(actor)
+        local n = nil
+        pcall(function()
+            local bl = lib("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
+            local asc = valid(bl) and bl:GetAbilitySystemComponent(actor) or nil
+            if not valid(asc) then
+                return
+            end
+            local k = 0
+            asc.ActivatableAbilities.Items:ForEach(function(_, spec)
+                pcall(function()
+                    if spec:get().Ability:GetClass():GetFName():ToString():find("Passive", 1, true) then
+                        k = k + 1
+                    end
+                end)
+            end)
+            n = k
+        end)
+        return n
+    end
+    -- (1.9.31) A second bar on one boss (see cleanBossBars): hidden, and never shown again by restoreBarVis while it is still
+    -- on that boss (a pooled widget given to another boss is free again). game.newBar: boss address -> the bar the game
+    -- registered for it last, the one kept.
+    game.dupBars, game.newBar = {}, {}
+    function game.hideDupBar(bar, bossAddr, quiet)
+        local baddr = bar:GetAddress()
+        game.collapseBar(bar)
+        game.dupBars[baddr] = bossAddr
+        if not quiet and not game.dupSaid then
+            game.dupSaid = true
+            log("Boss bars: a second bar on one boss hidden (the game's own came as this player joined a fight shown here"
+                .. " for the partner's).")
+        end
+    end
+    -- The game's own RegisterBossHPBar on a boss (its hook runs before the C++): the bars on that boss from before are
+    -- noted, and a moment on, if a new one came beside them, those go (hideDupBar) and the new one is kept.
+    function game.dedupeAfterRegister(boss)
+        local hud = FindFirstOf("PBZHUDLayout")
+        if not (valid(hud) and valid(boss) and game.after) then
+            return
+        end
+        local target = boss:GetAddress()
+        -- (A widget hidden as a second bar on this boss before may be the one the game gives it now, pooled: free again;
+        -- the pass below hides what's still second.)
+        for baddr, b in pairs(game.dupBars) do
+            if b == target then
+                game.dupBars[baddr] = nil
+            end
+        end
+        local prior = {}
+        for _, bar in ipairs(bossBarList(hud)) do
+            local ok, who = pcall(function() return bar.Character end)
+            if ok and valid(who) then
+                prior[bar:GetAddress()] = who:GetAddress()
+            end
+        end
+        local newBars = {}          -- (the bars the game gave it now: late() below)
+        local function pass()
+            local hud2 = FindFirstOf("PBZHUDLayout")
+            if not (valid(hud2) and valid(boss)) then
+                return
+            end
+            local old, new = {}, {}
+            for _, bar in ipairs(bossBarList(hud2)) do
+                local ok, who = pcall(function() return bar.Character end)
+                if ok and valid(who) and who:GetAddress() == target then
+                    if prior[bar:GetAddress()] == target then
+                        old[#old + 1] = bar
+                    else
+                        new[#new + 1] = bar
+                    end
+                end
+            end
+            if #new > 0 then
+                local keep = new[#new]
+                game.newBar[target] = keep:GetAddress()
+                game.dupBars[keep:GetAddress()] = nil
+                if game.shownBarWidget then
+                    game.shownBarWidget[target] = keep:GetAddress()
+                end
+                for _, bar in ipairs(old) do
+                    game.hideDupBar(bar, target)
+                end
+            end
+            if #new > 0 then
+                newBars = new
+            end
+        end
+        -- (1.9.32) The game's own bar on a body of this kind with no passives while another body of it has them: a
+        -- leftover the game took for its arena's boss as this player walked in (11-28 23:22:57 QiShu_Du 2146571502, the
+        -- second bar of whoever joins later). Asked 8 s on (a body just made gets its passives a moment after it comes):
+        -- hidden then; bodies.lua hides the body.
+        local function late()
+            local new = newBars
+            if valid(boss) and #new > 0 and game.passiveCount and game.passiveCount(boss) == 0 then
+                local kind = className(boss)
+                local live = false
+                for _, a in ipairs(game.listEnemies and game.listEnemies() or {}) do
+                    if a ~= boss and valid(a) and not game.isDead(a) and className(a) == kind
+                        and (game.passiveCount(a) or 0) > 0 then
+                        live = true
+                        break
+                    end
+                end
+                if live then
+                    for _, bar in ipairs(new) do
+                        game.hideDupBar(bar, target, true)
+                    end
+                    log("Boss bars: the game's own bar on a leftover " .. tostring(kind) .. " body (no passives) hidden.")
+                end
+            end
+        end
+        game.after(0.1, pass)
+        game.after(0.5, pass)
+        game.after(8.0, late)
+    end
     function game.restoreBarVis(bar)
         local baddr = bar:GetAddress()
         local saved = game.barVis[baddr]
         if saved == nil then
             return -- never force-show a bar widget we did not collapse ourselves
+        end
+        local dupOf = game.dupBars and game.dupBars[baddr]
+        if dupOf then
+            local ok, who = pcall(function() return bar.Character end)
+            if ok and valid(who) and who:GetAddress() == dupOf then
+                return              -- (1.9.31: a second bar on the same boss stays hidden)
+            end
+            game.dupBars[baddr] = nil
         end
         game.barVis[baddr] = nil
         local okV, vis = pcall(function() return bar:IsVisible() end)
@@ -1523,6 +1690,7 @@ return function(api)
         end
         bosses, bossActors = {}, {}
         barTries = {}       -- (by address: three tries failed on the old boss kept the next one there without a bar)
+        game.staleBarAt = {}        -- (1.9.29: by address, of bars gone now. Not game.mirrorAdded: 1.9.30, see copiedOn)
         if game.cleanBossBars then
             game.cleanBossBars(true, hud)
         end
@@ -1681,8 +1849,165 @@ return function(api)
         GE_LongZhu_01_ReflectResistance = true, GE_BiHai_ShieldDuration = true, GE_BiHai_ShieldDuration_P3 = true,
         GE_CanQu_BiHai_Shield = true, GE_HasShield = true, GE_HasShield_Field = true, GE_HasShield_NonKnock = true,
         GE_HasShield_ZhuoBi = true,
+        -- (The gold-masked boss's yellow power-up: gone on the host's boss, kept on the guest's copy, 11-24.)
+        GE_GuiChai_Yellow_MoDao_Enhance = true, GE_GuiChai_Yellow_MoDao_Enhance_Hard = true,
+        -- (1.9.11) The game's "can be finished" window and its E prompt (Prototypes/GameplayEffects): on the host's broken
+        -- HouHouHou summon GE_CanWeakExecute and GE_CanShachiWeaponExecute_UI/UIShow/UIHide, on the guest's copy none of
+        -- them, so the guest had no E and never the mask its finisher gives (11-26 22:47). Put on the copy as the host's has
+        -- them, taken off as they go. A boss's low-health finisher window the same.
+        GE_CanWeakExecute = true, GE_CanWeakExecute_XueDiZi = true, GE_CanWeakExecuteUnderHealthPercent = true,
+        GE_CanLowHealthExecute = true, GE_CanLowHealthExecute_XueDiZi = true,
+        GE_CanShachiWeaponExecute_UI = true, GE_CanShachiWeaponExecute_UIShow = true, GE_CanShachiWeaponExecute_UIHide = true,
+        -- (1.9.12) A boss's super armour for one attack (no flinch), from its ability files: LengTu, YuBi, ChangHong, DuYan,
+        -- QiShu, MengHua (GE_Endure_Ultimate_Temporary), YuZan, QiShu (..._CanBreak). Not an invulnerability: blows land,
+        -- it only doesn't flinch. On the host's boss only, its copy flinched on the guest's screen mid-attack.
+        GE_Endure_Ultimate_Temporary = true, GE_Endure_Ultimate_Temporary_CanBreak = true,
+        -- (1.9.13) A rider's finisher window (Prototypes/GameplayEffects), the riders' DriverConfig files: JingYe, GuiChai,
+        -- GuiChai's horse-cart fight, SpearMan. The same as the HouHouHou one: on the host's rider only, no E on the copy.
+        GE_CanRiderExecute = true, GE_CanRiderExecute_HorseCartCombat = true,
+        -- (1.9.14) A boss's own power-ups that change how hard and with what it hits, given by its passives, its AI or its
+        -- weapon and not by a move a copy replays (each one's file, and what names it): the copy's real attacks hit the
+        -- guest with the copy's own numbers, so without these softer, and with no fire, frost or lightning build-up.
+        -- None that touch the guard bar (Shachi): that stays the host's game's alone.
+        GE_LengTu_FinalPhase_Buff = true, GE_WuWuWu_Rage = true, GE_LionDancer_Overheat = true,
+        GE_HuaQianXiao_ZuiState = true, GE_ZuoShang_DamageReduction = true,
+        GE_MengHua_WeaponBuff_Fire = true, GE_MengHua_WeaponBuff_Ice = true, GE_MengHua_WeaponBuff_Lightning = true,
+        GE_MengHua_WeaponBuff_Poison = true, GE_FemaleDoll_GeNv_FrostBuff = true,
+        GE_ChangHong_Spear_ThunderState_Endless = true, GE_ChangHong_P2_ThunderState = true,
+        GE_ChangHong_Spear_MultiplyingPower = true, GE_YuBi_ThunderSword_MultiplyingPower = true,
+        GE_Monster_GuiChai_Red_TwinBlade_GreenFire = true, GE_Monster_HuoLiuXing_GreenFire = true,
+        GE_Luanshi_Charge = true, GE_Luanshi_ChargeMax = true,
+        -- (1.9.20) GuiChai Yellow ShuangGou's power-up (on him at the guest's death, 11-28 01:36:45 SNAP).
+        GE_GuiChai_Yellow_ShuangGou_AttackBoost = true,
+        -- (1.9.25) A water boss's dive (AquaKiller/GE/GE_Dive: CharacterState.Invisible, Unselectable.Combat.Underwater,
+        -- Stand.Invulnerable.Underwater, IgnoreAllHits, IgnoreBreak). YouLong's moves put it on (Skill_02_JumpOut,
+        -- SpecialAttack_01_Front, SpecialAttack_03, AquaKiller Skill_04) and so does his own fight logic
+        -- (BT_YouLong_AutoCombo_Drive_KeepAway, _Jump_02), which a copy never runs: under water on the host's screen, he
+        -- stood on the guest's lockable and hittable, "very glitchy" (11-28). On the copy as on him, off as it goes.
+        GE_Dive = true,
+        -- (1.9.27) Every lasting effect an enemy puts on itself by what a copy never runs (its behaviour trees, its passives,
+        -- its AI and rider configs, its blueprint: 2437 files) or by a move a copy may refuse (4297 moves), from the FModel
+        -- exports, kept when it changes how it's seen, targeted or hit, or how hard it hits (hidden, unselectable, invulnerable,
+        -- ignoring hits, super armour, no deflect, a boss's own states and phases, its damage taken and dealt). Never the ones
+        -- that change its health or guard bar (locks, regen, heals: the host's line says those), cooldowns or talk.
+        GE_CanNotDeflect = true, GE_ChangHong_P2_SummonTag = true, GE_DangHui_P3 = true,
+        GE_DangHui_SummonSelfTag = true, GE_DisableSimpleExecution = true, GE_DodgeInvulnerable = true,
+        GE_DurationHiddenTags = true, GE_HuoTongRen_ForBiHai_CanNotTroop = true, GE_IgnoreBreak = true,
+        GE_IgnoreHit = true, GE_NonHitMonster_Strong = true, GE_NonHitMonster_Weak = true, GE_NonKnockMonster = true,
+        GE_Qishu_Du_HasPhantom = true, GE_Qishu_Phantom_Disable = true, GE_RenTuZi_ShaChiBuff = true,
+        GE_RiderTags = true, GE_SlitheringSword_DeflectSuccess = true, GE_TopBattle = true,
+        GE_YingMei_SummonTag = true, GE_DisableLegIK = true, GE_BaiYing_Buff = true,
+        GE_ChangHong_Spear_ThunderState = true, GE_FengXueDaoKe_Buff = true, GE_FengXueDaoKe_P2 = true,
+        GE_GuiChai_Yellow_ShuangGou_AttackBoost_Hard = true, GE_GuWanYue_Blind_Long = true,
+        GE_GuWanYue_Blind_Short = true, GE_HuaQianXiao_Drinking = true, GE_HuaShan_JianOu_Cooldown = true,
+        GE_Huashan_Rage = true, GE_IgnoreAllDamage = true, GE_LionDancer_P2_OnPole = true,
+        GE_LionDancer_P2_SecondTimeJumpToPole = true, GE_Luanshi_KuangHua = true, GE_MBoss_P2_FogPostTimer = true,
+        GE_PengMeng_CanSpeakTag = true, GE_PengMeng_HitSoundTag = true, GE_PengMeng_QTETag = true,
+        GE_StrongDefence = true, GE_UnderwaterBreak = true, GE_Vessel_Giant_Intro = true, GE_WeaponFlame = true,
+        GE_WeaponFlame_Bandit = true, GE_WeaponFlame_FireBlade = true, GE_Wuxuan_P2 = true,
+        GE_YanQianSui_BlueBuff = true, GE_YanQianSui_RedBuff = true, GE_YingMei_EquipBloodSword = true,
+        GE_YuBi_InfiniteP2 = true, GE_YuBi_ToP2 = true, GE_YuCong_Bing = true, GE_YuCong_HunDun = true,
+        GE_YuCong_WuLi = true, GE_YuCong_Hidden = true, GE_YuDing_P2 = true, GE_Yuu_GhostTrailPassive = true,
+        GE_ZuoShang_P2_GhostTrail = true,
+        -- (1.9.28) The sweep of every lasting effect in the game's files outside the player's own (1533; some are put on
+        -- by the game's code, no asset names them): the enemy ones of the same kinds, not in the list yet. Not the player's
+        -- own in shared folders (accessory endures, perfect dodge, medicine), not the lying-down invulnerability (the
+        -- figure's own shield), not a shield's broken state (shields.lua's).
+        GE_FlowInvulnerable = true, GE_HouHouHouHead_CabbageBuff = true, GE_HouHouHouHead_Overheat = true,
+        GE_MaleThug_TwinAxe_BloodBuff_Lv1 = true, GE_MaleThug_TwinAxe_BloodBuff_Lv2 = true, GE_HuoDao_Damp = true,
+        GE_MBoss_MoJianHit = true, GE_PowerMan_MultiHitProtector = true, GE_PowerMan_Phase1_BreakHitRedirect = true,
+        GE_PowerMan_Phase1_PoiseHitRedirect = true, GE_EMei_JianZhen_UnSelectable = true,
+        GE_SpearMan_Purple_GuanDao_P2 = true, GE_AHua_InBuffArea_New = true, GE_GuWanYue_DizzyTag = true,
+        GE_MoYuan_LongZhu_01_Debuff = true, GE_YuZan_GrabOverflow = true, GE_YuZan_GrabStack = true,
+        GE_GuiChai_Red_P1_SummonTag = true, GE_YanQianSui_Bar = true, GE_YanQianSui_Beat_01 = true,
+        GE_YanQianSui_Beat_02 = true, GE_YanQianSui_Beat_03 = true, GE_YanQianSui_Beat_04 = true,
+        GE_GuiChai_Red_P2_InSafeZone = true, GE_MengHua_SeqCA = true, GE_MengHua_XuKong_CA = true,
+        GE_BiHai_ReadyToExplode = true, GE_BiHai_Story_Intro = true, GE_HeiHeiHei_LingGu_Aura = true,
+        GE_HuoTongRen_Reinforced = true, GE_WuXuan_SeenZhuoBi = true, GE_IceMan = true,
+        GE_Frost_Bing_Permanent = true, GE_ReadyToDeflectProtect = true, GE_ReadyToDeflect = true,
+        GE_DualHook_DB_Heavy = true, GE_DualHook_DB_Light = true, GE_EnterStanceToLoop = true,
+        GE_BossInvulnerableBeforeCombat = true, GE_AddScavengerHitTarget = true, GE_LeiDangDestroyRocks = true,
+        -- (1.9.17) An enemy's status (Prototypes/GameplayEffects): frozen, electrified, burning, poisoned. Not their damage
+        -- over time (GE_Ignite_Dot, GE_Poison_Dot_*): a copy's health is the host's line, it would burn twice.
+        GE_Frost_Mob = true, GE_Electrified_Mob = true, GE_Electrified_VFX = true, GE_Ignite = true,
+        GE_Poison_Phase1 = true, GE_Poison_Phase2 = true, GE_Poison_Phase3 = true,
     }
-    local function effectNames(actor, wanted, removeName)
+    -- (1.9.17) Of those, the statuses: one a copy has that the game running the enemy hasn't told (this player's own blows
+    -- built it on the copy alone) is taken off it after a moment (bossfix.lua).
+    game.STATUS_EFFECTS = { GE_Frost_Mob = true, GE_Electrified_Mob = true, GE_Electrified_VFX = true, GE_Ignite = true,
+        GE_Poison_Phase1 = true, GE_Poison_Phase2 = true, GE_Poison_Phase3 = true }
+    -- (1.8.3) Of those, the ones whose going is told the other way too, the copy's game to the game that runs it, when the
+    -- copy loses one in a stagger of its own (State.Break): Gu Wanyue on the bench, 11-25, invulnerable on the host's
+    -- screen nearly all the fight (each of three looks), her grabs there aimed at the guest's figure, which nothing
+    -- counters, the guest's counters and blows on her copy never making her stagger there. A stagger on either screen now
+    -- opens her on both. Only its going, never its coming: the game that runs her puts it back by her own rules.
+    -- (1.9: none. Her invulnerability stays on her through her staggers too, the host's blows landing all the same: its
+    -- going was never her opening, and copied to the guest's copy it kept the guest's own blows off her for good.)
+    game.MIRROR_BOTH = {}
+    -- (1.8.4) Beside the names, any effect named as a guard of the kind these are: invulnerable, invincible, immune, a
+    -- shield, a power-up. Every boss's own, not a list of a few: a boss's powers the same in both worlds. Not the one a
+    -- boss has while it finishes a player (Executor...), each world's own, nor the mod's own for a player lying down.
+    -- (1.9: no invulnerability among them. Each world's own, by its own fight: a boss's before its fight began, or its
+    -- dodge's, copied to the guest's copy, kept the guest's blows off it the whole fight, 11-25.)
+    game.GUARD_WORDS = { "shield", "enhance" }
+    game.GUARD_NOT = { "executor", "pbzlie", "broken", "available" }
+    function game.isGuardEffect(n)
+        if game.MIRROR_EFFECTS[n] then
+            return true
+        end
+        local l = tostring(n):lower()
+        for _, w in ipairs(game.GUARD_NOT) do
+            if l:find(w, 1, true) then
+                return false
+            end
+        end
+        for _, w in ipairs(game.GUARD_WORDS) do
+            if l:find(w, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+    local effectNames
+    game.GUARDS = setmetatable({}, { __index = function(_, n) return game.isGuardEffect(n) or nil end })
+    -- (The ones no blow gets through, its own: not copied, only asked about.)
+    game.INVULN_SET = setmetatable({}, { __index = function(_, n)
+        local l = tostring(n):lower()
+        if l:find("executor", 1, true) or l:find("pbzlie", 1, true) then
+            return nil
+        end
+        return (l:find("invulner", 1, true) or l:find("invunera", 1, true) or l:find("invincib", 1, true)
+            or l:find("immune", 1, true) or l:find("ignorealldamage", 1, true)) and true or nil
+    end })
+    function game.invulnerableNow(actor)
+        if not valid(actor) then
+            return nil
+        end
+        for n in pairs(effectNames(actor, game.INVULN_SET)) do
+            local l = n:lower()
+            if l:find("invulner", 1, true) or l:find("invunera", 1, true) or l:find("invincib", 1, true)
+                or l:find("immune", 1, true) or l:find("ignorealldamage", 1, true) then
+                return n
+            end
+        end
+        return nil
+    end
+    -- (1.9.13) An effect that by its name and its file takes no damage at all: DaTouWaWa WuWuWu's silk link
+    -- (GE_WuWuWu_IgnoreAllDamage, from GA_WuWuWu_SilkLinkPassive and ..._LengTu). INVULN_SET gathered it, invulnerableNow
+    -- never said it, so a partner's blow told as a number still took health while the game let none through.
+    function game.ignoresAllDamage(actor)
+        if not valid(actor) then
+            return nil
+        end
+        for n in pairs(effectNames(actor, game.INVULN_SET)) do
+            if n:lower():find("ignorealldamage", 1, true) then
+                return n
+            end
+        end
+        return nil
+    end
+
+    effectNames = function(actor, wanted, removeName)
         local found, handles = {}, {}
         pcall(function()
             local bl = lib("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
@@ -1712,14 +2037,222 @@ return function(api)
         if not valid(actor) then
             return {}
         end
-        return (effectNames(actor, game.MIRROR_EFFECTS))
+        return (effectNames(actor, game.GUARDS))
+    end
+    -- (1.9.25) Where a mirrored effect lives, for one a copy may need before its own moves have loaded it.
+    game.EFFECT_PATHS = {
+        GE_AddScavengerHitTarget = "/PBZCombatAsset/Prototypes/GameplayEffects/Mobs/GE_AddScavengerHitTarget",
+        GE_AHua_InBuffArea_New = "/PBZCombatAsset/ActorData/Mobs/042_AHua/Ability/GuiTouDao/GameplayEffect/GE_AHua_InBuffArea_New",
+        GE_BiHai_ReadyToExplode = "/PBZCombatAsset/ActorData/Mobs/CanQu_BiHai/GameplayEffects/GE_BiHai_ReadyToExplode",
+        GE_BiHai_Story_Intro = "/PBZCombatAsset/ActorData/Mobs/CanQu_BiHai/GameplayEffects/GE_BiHai_Story_Intro",
+        GE_BossInvulnerableBeforeCombat = "/PBZCombatAsset/Prototypes/GameplayEffects/AI/GE_BossInvulnerableBeforeCombat",
+        GE_DualHook_DB_Heavy = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_DualHook_DB_Heavy",
+        GE_DualHook_DB_Light = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_DualHook_DB_Light",
+        GE_EMei_JianZhen_UnSelectable = "/PBZCombatAsset/ActorData/Mobs/034_EMei/Ability/Sword/Abilities/Top/GE_EMei_JianZhen_UnSelectable",
+        GE_EnterStanceToLoop = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_EnterStanceToLoop",
+        GE_FlowInvulnerable = "/Game/PBZContent/Blueprint/FlowGraph/GameplayEffect/GE_FlowInvulnerable",
+        GE_Frost_Bing_Permanent = "/PBZCombatAsset/ActorData/Mobs/QiShu/GameplayEffect/Bing/GE_Frost_Bing_Permanent",
+        GE_GuiChai_Red_P1_SummonTag = "/PBZCombatAsset/ActorData/Mobs/069_GuiChai_Red/GameplayEffects/GE_GuiChai_Red_P1_SummonTag",
+        GE_GuiChai_Red_P2_InSafeZone = "/PBZCombatAsset/ActorData/Mobs/075_GuiChai_Red_P2/Bullet/GE_GuiChai_Red_P2_InSafeZone",
+        GE_GuWanYue_DizzyTag = "/PBZCombatAsset/ActorData/Mobs/061_GuWanYue/Ability/GE_GuWanYue_DizzyTag",
+        GE_HeiHeiHei_LingGu_Aura = "/PBZCombatAsset/ActorData/Mobs/DaTouWaWa/GameplayEffect/HeiHeiHei_LingGu/GE_HeiHeiHei_LingGu_Aura",
+        GE_HouHouHouHead_CabbageBuff = "/Game/RenewalContent/Actors/SpecialMove/GE/GE_HouHouHouHead_CabbageBuff",
+        GE_HouHouHouHead_Overheat = "/Game/RenewalContent/Actors/SpecialMove/GE/GE_HouHouHouHead_Overheat",
+        GE_HuoDao_Damp = "/PBZCombatAsset/ActorData/Mobs/008_GreatBladeMan/GameplayEffect/GE_HuoDao_Damp",
+        GE_HuoTongRen_Reinforced = "/PBZCombatAsset/ActorData/Mobs/HuoTongRen/GameplayEffects/GE_HuoTongRen_Reinforced",
+        GE_IceMan = "/PBZCombatAsset/ActorData/Mobs/MaleDoll/Ability/Abilities/MaleDoll_Ice/GameplayEffect/GE_IceMan",
+        GE_LeiDangDestroyRocks = "/PBZCombatAsset/Prototypes/GameplayEffects/Mobs/GE_LeiDangDestroyRocks",
+        GE_MaleThug_TwinAxe_BloodBuff_Lv1 = "/PBZCombatAsset/ActorData/Mobs/003_MaleThug/Ability/Weapon_TwinAxe/GameplayEffects/GE_MaleThug_TwinAxe_BloodBuff_Lv1",
+        GE_MaleThug_TwinAxe_BloodBuff_Lv2 = "/PBZCombatAsset/ActorData/Mobs/003_MaleThug/Ability/Weapon_TwinAxe/GameplayEffects/GE_MaleThug_TwinAxe_BloodBuff_Lv2",
+        GE_MBoss_MoJianHit = "/PBZCombatAsset/ActorData/Mobs/012_MBoss/GameplayEffects/GE_MBoss_MoJianHit",
+        GE_MengHua_SeqCA = "/PBZCombatAsset/ActorData/Mobs/078_MengHua/GameplayEffects/GE_MengHua_SeqCA",
+        GE_MengHua_XuKong_CA = "/PBZCombatAsset/ActorData/Mobs/078_MengHua/GameplayEffects/GE_MengHua_XuKong_CA",
+        GE_MoYuan_LongZhu_01_Debuff = "/PBZCombatAsset/ActorData/Mobs/067_MoTian/GameplayEffects/GE_MoYuan_LongZhu_01_Debuff",
+        GE_PowerMan_MultiHitProtector = "/PBZCombatAsset/ActorData/Mobs/015_PowerMan/GameplayEffects/GE_PowerMan_MultiHitProtector",
+        GE_PowerMan_Phase1_BreakHitRedirect = "/PBZCombatAsset/ActorData/Mobs/015_PowerMan/GameplayEffects/Phase1/GE_PowerMan_Phase1_BreakHitRedirect",
+        GE_PowerMan_Phase1_PoiseHitRedirect = "/PBZCombatAsset/ActorData/Mobs/015_PowerMan/GameplayEffects/Phase1/GE_PowerMan_Phase1_PoiseHitRedirect",
+        GE_ReadyToDeflect = "/PBZCombatAsset/Prototypes/GameplayEffects/AI/GE_ReadyToDeflect",
+        GE_ReadyToDeflectProtect = "/PBZCombatAsset/Prototypes/AI/GE_ReadyToDeflectProtect",
+        GE_SpearMan_Purple_GuanDao_P2 = "/PBZCombatAsset/ActorData/Mobs/036_SpearMan/GE/GE_SpearMan_Purple_GuanDao_P2",
+        GE_WuXuan_SeenZhuoBi = "/PBZCombatAsset/ActorData/Mobs/JiangJun/GameplayEffects/GE_WuXuan_SeenZhuoBi",
+        GE_YanQianSui_Bar = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_Bar",
+        GE_YanQianSui_Beat_01 = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_Beat_01",
+        GE_YanQianSui_Beat_02 = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_Beat_02",
+        GE_YanQianSui_Beat_03 = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_Beat_03",
+        GE_YanQianSui_Beat_04 = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_Beat_04",
+        GE_YuZan_GrabOverflow = "/PBZCombatAsset/ActorData/Mobs/068_YuZan/GameplayEffect/GE_YuZan_GrabOverflow",
+        GE_YuZan_GrabStack = "/PBZCombatAsset/ActorData/Mobs/068_YuZan/GameplayEffect/GE_YuZan_GrabStack",
+        GE_BaiYing_Buff = "/PBZCombatAsset/ActorData/Players/Hun/Weapon/BaiYing/GE_BaiYing_Buff",
+        GE_CanNotDeflect = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_CanNotDeflect",
+        GE_ChangHong_P2_SummonTag = "/PBZCombatAsset/ActorData/Mobs/053_ChangHong_P2/GameplayEffect/GE_ChangHong_P2_SummonTag",
+        GE_ChangHong_Spear_ThunderState = "/PBZCombatAsset/ActorData/Mobs/049_ChangHong/GameplayEffect/GE_ChangHong_Spear_ThunderState",
+        GE_DangHui_P3 = "/PBZCombatAsset/ActorData/Mobs/DangHui/GameplayEffect/GE_DangHui_P3",
+        GE_DangHui_SummonSelfTag = "/PBZCombatAsset/ActorData/Mobs/DangHui/GameplayEffect/GE_DangHui_SummonSelfTag",
+        GE_DisableLegIK = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_DisableLegIK",
+        GE_DisableSimpleExecution = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_DisableSimpleExecution",
+        GE_Dive = "/PBZCombatAsset/ActorData/Mobs/038_AquaKiller/GE/GE_Dive",
+        GE_DodgeInvulnerable = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_DodgeInvulnerable",
+        GE_DurationHiddenTags = "/SGameAI/StateTree/ActionStateTree/GE_DurationHiddenTags",
+        GE_FengXueDaoKe_Buff = "/PBZCombatAsset/ActorData/Mobs/FengXueDaoKe/WeaponData/GE_FengXueDaoKe_Buff",
+        GE_FengXueDaoKe_P2 = "/PBZCombatAsset/ActorData/Mobs/FengXueDaoKe/WeaponData/GE_FengXueDaoKe_P2",
+        GE_GuiChai_Yellow_ShuangGou_AttackBoost_Hard = "/PBZCombatAsset/Prototypes/GameplayEffects/Mobs/GE_GuiChai_Yellow_ShuangGou_AttackBoost_Hard",
+        GE_GuWanYue_Blind_Long = "/PBZCombatAsset/ActorData/Mobs/061_GuWanYue/GameplayEffects/GE_GuWanYue_Blind_Long",
+        GE_GuWanYue_Blind_Short = "/PBZCombatAsset/ActorData/Mobs/061_GuWanYue/GameplayEffects/GE_GuWanYue_Blind_Short",
+        GE_HuaQianXiao_Drinking = "/PBZCombatAsset/ActorData/Mobs/HuaQianXiao/GameplayEffect/GE_HuaQianXiao_Drinking",
+        GE_HuaShan_JianOu_Cooldown = "/PBZCombatAsset/ActorData/Mobs/035_HuaShan/GameplayEffects/GE_HuaShan_JianOu_Cooldown",
+        GE_Huashan_Rage = "/Game/PBZContent/Blueprint/Ability/GameplayEffects/GE_Huashan_Rage",
+        GE_HuoTongRen_ForBiHai_CanNotTroop = "/PBZCombatAsset/ActorData/Mobs/HuoTongRen/GameplayEffects/GE_HuoTongRen_ForBiHai_CanNotTroop",
+        GE_IgnoreAllDamage = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_IgnoreAllDamage",
+        GE_IgnoreBreak = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_IgnoreBreak",
+        GE_IgnoreHit = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_IgnoreHit",
+        GE_LionDancer_P2_OnPole = "/PBZCombatAsset/ActorData/Mobs/LionDancer_P2/Ability/GE_LionDancer_P2_OnPole",
+        GE_LionDancer_P2_SecondTimeJumpToPole = "/PBZCombatAsset/ActorData/Mobs/LionDancer_P2/Ability/GE_LionDancer_P2_SecondTimeJumpToPole",
+        GE_Luanshi_KuangHua = "/PBZCombatAsset/ActorData/Mobs/LuanShi/GE/LuanShi/GE_Luanshi_KuangHua",
+        GE_MBoss_P2_FogPostTimer = "/PBZCombatAsset/ActorData/Mobs/013_MBossVariants/Abilities/GE_MBoss_P2_FogPostTimer",
+        GE_NonHitMonster_Strong = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_NonHitMonster_Strong",
+        GE_NonHitMonster_Weak = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_NonHitMonster_Weak",
+        GE_NonKnockMonster = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_NonKnockMonster",
+        GE_PengMeng_CanSpeakTag = "/PBZCombatAsset/ActorData/Mobs/044_PengMeng/GameplayEffect/GE_PengMeng_CanSpeakTag",
+        GE_PengMeng_HitSoundTag = "/PBZCombatAsset/ActorData/Mobs/044_PengMeng/GameplayEffect/GE_PengMeng_HitSoundTag",
+        GE_PengMeng_QTETag = "/PBZCombatAsset/ActorData/Mobs/044_PengMeng/GameplayEffect/GE_PengMeng_QTETag",
+        GE_Qishu_Du_HasPhantom = "/PBZCombatAsset/ActorData/Mobs/QiShu/GameplayEffect/GE_Qishu_Du_HasPhantom",
+        GE_Qishu_Phantom_Disable = "/PBZCombatAsset/ActorData/Mobs/QiShu/GameplayEffect/GE_Qishu_Phantom_Disable",
+        GE_RenTuZi_ShaChiBuff = "/PBZCombatAsset/ActorData/Mobs/066_RenTuZi/AIConfig/GE_RenTuZi_ShaChiBuff",
+        GE_RiderTags = "/PBZCombatAsset/Prototypes/GameplayEffects/GE_RiderTags",
+        GE_SlitheringSword_DeflectSuccess = "/PBZCombatAsset/ActorData/Mobs/074_WuLengShuang/AIConfig/GE_SlitheringSword_DeflectSuccess",
+        GE_StrongDefence = "/PBZCombatAsset/Prototypes/GameplayEffects/Weapon/GE_StrongDefence",
+        GE_TopBattle = "/PBZCombatAsset/ActorData/Mobs/034_EMei/Ability/Sword/Abilities/Top/GE_TopBattle",
+        GE_UnderwaterBreak = "/PBZCombatAsset/ActorData/Mobs/038_AquaKiller/GE/GE_UnderwaterBreak",
+        GE_Vessel_Giant_Intro = "/PBZCombatAsset/ActorData/Mobs/024_Vessel_Giant/GameplayEffect/GE_Vessel_Giant_Intro",
+        GE_WeaponFlame = "/PBZCombatAsset/Prototypes/GameplayEffects/Weapon/GE_WeaponFlame",
+        GE_WeaponFlame_Bandit = "/PBZCombatAsset/Prototypes/GameplayEffects/Weapon/GE_WeaponFlame_Bandit",
+        GE_WeaponFlame_FireBlade = "/PBZCombatAsset/Prototypes/GameplayEffects/Weapon/GE_WeaponFlame_FireBlade",
+        GE_Wuxuan_P2 = "/PBZCombatAsset/ActorData/Mobs/JiangJun/WeaponData/WuXuan/GE_Wuxuan_P2",
+        GE_YanQianSui_BlueBuff = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_BlueBuff",
+        GE_YanQianSui_RedBuff = "/PBZCombatAsset/ActorData/Mobs/073_YanQianSui/GameplayEffects/GE_YanQianSui_RedBuff",
+        GE_YingMei_EquipBloodSword = "/PBZCombatAsset/ActorData/Mobs/YingMei/GameplayEffects/GE_YingMei_EquipBloodSword",
+        GE_YingMei_SummonTag = "/PBZCombatAsset/ActorData/Mobs/YingMei/GameplayEffects/GE_YingMei_SummonTag",
+        GE_YuBi_InfiniteP2 = "/PBZCombatAsset/ActorData/Mobs/YuBi/GameplayEffects/GE_YuBi_InfiniteP2",
+        GE_YuBi_ToP2 = "/PBZCombatAsset/ActorData/Mobs/YuBi/GameplayEffects/GE_YuBi_ToP2",
+        GE_YuCong_Bing = "/PBZCombatAsset/ActorData/Mobs/YuCong/GameplayEffect/GE_YuCong_Bing",
+        GE_YuCong_Hidden = "/PBZCombatAsset/ActorData/Mobs/YuCong/GameplayEffect/GE_YuCong_Hidden",
+        GE_YuCong_HunDun = "/PBZCombatAsset/ActorData/Mobs/YuCong/GameplayEffect/GE_YuCong_HunDun",
+        GE_YuCong_WuLi = "/PBZCombatAsset/ActorData/Mobs/YuCong/GameplayEffect/GE_YuCong_WuLi",
+        GE_YuDing_P2 = "/PBZCombatAsset/ActorData/Mobs/YuDing_00/GameplayEffect/GE_YuDing_P2",
+        GE_Yuu_GhostTrailPassive = "/PBZCombatAsset/Prototypes/GameplayEffects/Weapon/GE_Yuu_GhostTrailPassive",
+        GE_ZuoShang_P2_GhostTrail = "/PBZCombatAsset/ActorData/Mobs/076_ZuoShang_P2/Ability/GE_ZuoShang_P2_GhostTrail",
+    }
+    -- (Put on a copy as the game that runs it has it, when it hasn't: only one of game.MIRROR_EFFECTS, by its class, only
+    -- once. 1.8: a boss's power-up or shield coming on, not only going, so it looks and hits the same in both worlds.)
+    function game.addEffectNamed(actor, name)
+        if not (valid(actor) and game.isGuardEffect(name)) then
+            return false
+        end
+        if effectNames(actor, game.GUARDS)[name] then
+            return false
+        end
+        -- (1.9.34) The before-the-fight protection never onto a boss whose fight is on here (stalefx lookBefore): it made
+        -- DuYan's copy unselectable, no lock-on, through whole fights (11-29 00:25-00:31). (1.9.35: nor onto any enemy plainly
+        -- in a fight, stalefx's game.beforeFightOn: troops and elites carry it too.)
+        if name == "GE_BossInvulnerableBeforeCombat" and (game.bossAt(actor:GetAddress(), actor)
+            or (game.beforeFightOn and game.beforeFightOn(actor) ~= nil)) then
+            return false
+        end
+        local ok = pcall(function()
+            local cls = FindObject("BlueprintGeneratedClass", name .. "_C")
+            -- (1.9.25) One not loaded here yet, by its known path (game.EFFECT_PATHS).
+            local path = game.EFFECT_PATHS and game.EFFECT_PATHS[name]
+            if not valid(cls) and path and type(LoadAsset) == "function" then
+                pcall(LoadAsset, path)
+                cls = FindObject("BlueprintGeneratedClass", name .. "_C")
+            end
+            local bl = lib("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
+            local asc = valid(bl) and bl:GetAbilitySystemComponent(actor) or nil
+            if not (valid(cls) and valid(asc)) then
+                error("no class or ability system")
+            end
+            asc:BP_ApplyGameplayEffectToSelf(cls, 1, asc:MakeEffectContext())
+        end)
+        -- (1.9.29) Kept as copied, for the moment this game takes the enemy over (game.stripMirrored).
+        if ok then
+            local added = game.copiedOn(actor, true)
+            if added then
+                added[name] = true
+            end
+        end
+        return ok
     end
     function game.removeEffectNamed(actor, name)
-        if not (valid(actor) and game.MIRROR_EFFECTS[name]) then
+        if not (valid(actor) and game.isGuardEffect(name)) then
             return 0
         end
-        local _, n = effectNames(actor, game.MIRROR_EFFECTS, name)
+        local _, n = effectNames(actor, game.GUARDS, name)
+        local added = game.copiedOn(actor)
+        if added then
+            added[name] = nil
+        end
         return n
+    end
+    -- (1.9.30) What the mirror put on this body: { effect name -> true }, by its address and name (a new body at that address
+    -- has none). Kept through a respawn: 1.9.29 forgot it in resetBosses, and the host's respawn (handover.reset, after
+    -- resetBosses) then found nothing to take off the boss its death hold kept: YouLong under water for 7 minutes, 11-28 18:13.
+    function game.copiedOn(actor, make)
+        local addr = actor:GetAddress()
+        local ok, who = pcall(function() return actor:GetFName():ToString() end)
+        who = ok and who or "?"
+        local rec = game.mirrorAdded[addr]
+        if rec and rec.who ~= who then
+            rec = nil
+            game.mirrorAdded[addr] = nil
+        end
+        if not rec and make then
+            rec = { who = who, fx = {} }
+            game.mirrorAdded[addr] = rec
+        end
+        return rec and rec.fx or nil
+    end
+    -- (1.9.29) This game takes the enemy over (its own to run now): every effect only copied onto it from the other game
+    -- comes off; what it really has, its own game puts back. Left on, one that was the other world's alone stayed for good on
+    -- the real one: 11-28 17:12, the guest's game's leaving-combat effect (GE_DodgeInvulnerable) on YouLong, copied to the
+    -- host's, stayed on the host's real boss when it took him back: invulnerable to both. Returns how many came off.
+    -- Only the ones that keep it from being hit, seen or targeted (by the tags each one's file grants: Invulnerable,
+    -- Unselectable, Invisible, IgnoreAllHits/IgnoreBreak, NonHit/NonKnock, hidden, a deflect stance, no damage): each
+    -- game puts those on by what it runs itself, and an infinite one is taken off only by what put it on. A boss's phase,
+    -- buff, status or finisher window stays: its new game may never give it again (a phase by a health line crossed).
+    game.STRIP_ON_TAKEOVER = {
+        GE_Dive = true, GE_DodgeInvulnerable = true, GE_DurationHiddenTags = true, GE_IgnoreBreak = true,
+        GE_IgnoreHit = true, GE_NonHitMonster_Strong = true, GE_NonHitMonster_Weak = true, GE_NonKnockMonster = true,
+        GE_Qishu_Phantom_Disable = true, GE_GuWanYue_Blind_Long = true, GE_GuWanYue_Blind_Short = true,
+        GE_IgnoreAllDamage = true, GE_YuCong_Hidden = true, GE_Yuu_GhostTrailPassive = true, GE_ZuoShang_P2_GhostTrail = true,
+        GE_FlowInvulnerable = true, GE_EMei_JianZhen_UnSelectable = true, GE_BossInvulnerableBeforeCombat = true,
+        GE_AddScavengerHitTarget = true, GE_ReadyToDeflect = true, GE_ReadyToDeflectProtect = true,
+        GE_Vessel_Giant_Intro = true,
+        -- (1.9.30) And what its fight logic and its moves put on and take off themselves, never the other world's to keep:
+        -- the trees' services (GE_CanNotDeflect, BTService_GameplayEffect in YouLong's AutoCombo trees, as GE_Dive), a move's
+        -- super armour, the statuses its own blows' build-up gives (frozen, burning...): left on, the new game had them for
+        -- good (YouLong undeflectable and frozen at once on a takeover). Phases, buffs, shields and finisher windows stay.
+        GE_CanNotDeflect = true, GE_Endure_Ultimate_Temporary = true, GE_Endure_Ultimate_Temporary_CanBreak = true,
+        GE_Frost_Mob = true, GE_Electrified_Mob = true, GE_Electrified_VFX = true, GE_Ignite = true,
+        GE_Poison_Phase1 = true, GE_Poison_Phase2 = true, GE_Poison_Phase3 = true,
+    }
+    game.mirrorAdded = {}       -- actor address -> { who = its name, fx = { effect name -> true } } put on by the mirror
+    function game.stripMirrored(actor)
+        if not valid(actor) then
+            return 0, nil
+        end
+        local added = game.copiedOn(actor)
+        local n, names = 0, {}
+        for name in pairs(added or {}) do
+            if game.STRIP_ON_TAKEOVER[name] then
+                added[name] = nil
+                local _, k = effectNames(actor, game.GUARDS, name)
+                if (k or 0) > 0 then
+                    n = n + k
+                    names[#names + 1] = name
+                end
+            end
+        end
+        return n, table.concat(names, ", ")
     end
 
     function game.breakEnemyShield(actor)
@@ -1814,7 +2347,8 @@ return function(api)
                 end
             end
             if hitTag and hitTag ~= "" and hitTag ~= "-" and hitTag ~= "None" and game.setHitState then
-                game.setHitState(actor, hitTag, 1.2)
+                -- (A break is told again every 1.5 s while it lasts there: held 1.7 s so it doesn't lapse between.)
+                game.setHitState(actor, hitTag, hitTag:find("State.Break", 1, true) and 1.7 or 1.2)
             end
         end)
     end
@@ -1995,6 +2529,8 @@ return function(api)
             asc:BP_ApplyGameplayEffectToSelf(effect, 1.0, {})
         end)
     end
+    -- (1.9.22) The game's own kill effect (GE_Kill), for figurehits.lua: a boss's blow that kills the player on the other PC.
+    game.applyKill = applyKillEffect
 
     -- A loot card the game put up and never finished: no button to focus, so no key confirms it, and the player is stuck
     -- behind it. Seen when a boss of the partner's world was ended here the moment its fight began: its reward's card came up
@@ -2205,6 +2741,27 @@ return function(api)
         return (ok and type(v) == "number") and v or nil
     end
 
+    -- (1.9.7) A guest's copy given the host's boss's most guard (its line): written only when it differs by more than 1%,
+    -- its current kept at no more than it. Noted by address for scaling.lua, which then leaves that copy's bar alone.
+    game.postureFromHost = {}
+    function game.setPostureMax(actor, most)
+        local addr = actor:GetAddress()
+        game.postureFromHost[addr] = most
+        pcall(function()
+            local set = actor.AttributeSetBase
+            local mx = set.Shachi_Max
+            if math.abs(mx.CurrentValue - most) > most * 0.01 then
+                mx.BaseValue = most
+                mx.CurrentValue = most
+                local s = set.Shachi
+                if s.CurrentValue > most then
+                    s.BaseValue = most
+                    s.CurrentValue = most
+                end
+            end
+        end)
+    end
+
     -- Its guard bar's most: no blow lowers it, only a write (the game's own, or scaling.lua's).
     function game.postureMax(actor)
         local ok, v = pcall(function() return actor.AttributeSetBase.Shachi_Max.CurrentValue end)
@@ -2257,6 +2814,58 @@ return function(api)
         refreshShachi(actor, value)
     end
 
+    -- (1.8.1) A boss's blue shield bar: its Shield attribute, its most Shield_Max (0 for one with no shield). Shared
+    -- between the worlds by shields.lua. nil, nil if it can't be read.
+    function game.getShield(actor)
+        local cur, max = nil, nil
+        pcall(function()
+            local set = actor.AttributeSetBase
+            cur, max = set.Shield.CurrentValue, set.Shield_Max.CurrentValue
+        end)
+        if type(cur) ~= "number" or type(max) ~= "number" or cur ~= cur or max ~= max then
+            return nil, nil
+        end
+        return cur, max
+    end
+
+    -- Written here, no listener hears it, as with the posture bar: the shield strip on its boss bar told itself.
+    function game.setShield(actor, value)
+        local max = nil
+        pcall(function()
+            local set = actor.AttributeSetBase
+            set.Shield.BaseValue = value
+            set.Shield.CurrentValue = value
+            max = set.Shield_Max.CurrentValue
+        end)
+        if not (type(max) == "number" and max > 0) then
+            return
+        end
+        local addr = actor:GetAddress()
+        if not game.bossAt(addr, actor) then
+            return
+        end
+        local hud = FindFirstOf("PBZHUDLayout")
+        if not valid(hud) then
+            return
+        end
+        local own, unstarted = nil, {}
+        for _, bar in ipairs(bossBarList(hud)) do
+            local who = nil
+            pcall(function() who = bar.Character end)
+            if valid(who) then
+                if who:GetAddress() == addr then
+                    own = bar
+                end
+            else
+                unstarted[#unstarted + 1] = bar
+            end
+        end
+        local inMatch = api.coop and api.coop.net and api.coop.net.arena
+        for _, bar in ipairs(own and { own } or (inMatch and {} or unstarted)) do
+            pcall(function() bar.W_ShieldBar:SetBarPercent(math.max(0, math.min(1, value / max))) end)
+        end
+    end
+
     -- A bar a partner's hit emptied (player report 11-07): written to 0 here, the game's own break never ran, so nothing
     -- ever filled it again. The boss stood at 0 for good, the guest's copy followed it there, and every guest hit
     -- staggered it. So a bar a partner emptied that is still empty POSTURE_BREAK_S on (no break of the game's own
@@ -2269,6 +2878,11 @@ return function(api)
     function game.emptyBar(actor)
         local ok, max = pcall(function() return actor.AttributeSetBase.Shachi_Max.CurrentValue end)
         return math.max(game.POSTURE_EMPTY, (ok and type(max) == "number") and max * 0.005 or 0)
+    end
+    -- (1.9.2b) Where a partner's numbers leave a bar at the lowest: twice the broken mark, so it reads as a bar one blow
+    -- short of a break, not a broken one (refillEmptied would fill that).
+    function game.partnerPostureFloor(actor)
+        return game.emptyBar(actor) * 2 + 1
     end
     function game.refillEmptied(actor, addr, posture)
         local at = game.postureEmptied[addr]
@@ -2395,6 +3009,7 @@ return function(api)
         return nil
     end
 
+
     -- Host: the client's player hit this enemy. Lower its health and posture; at zero health, let the game run
     -- its death. real: through the game's own kill effect, the whole death as from this player's own blow, so this world
     -- pays its player and a boss's story goes on (its scene after the fight, its reward). Kill() skips all that: a boss
@@ -2406,14 +3021,17 @@ return function(api)
         end
         local posture = game.getPosture(actor)
         if posture and postureDamage and postureDamage > 0 then
-            game.setPosture(actor, math.max(0, posture - postureDamage))
             -- (A blow that empties it, to fill again 6 s on (refillEmptied). Not one that leaves it a little up, one short of
             -- a break: filled, its whole bar of work was thrown away. And not stamped again while one waits: put off, a
             -- bar held at 0 by blows went unfilled.)
-            local addr = actor:GetAddress()
-            if posture > game.POSTURE_EMPTY and posture - postureDamage <= game.POSTURE_EMPTY
-                and not game.postureEmptied[addr] then
-                game.postureEmptied[addr] = os.clock()
+            -- (1.9.2b) Never run to nothing by a partner's number: left just above empty, the next real blow (this
+            -- player's own, or the partner's figure's, realhits.lua) empties it the game's way, its stagger and its
+            -- opening with it, as a floor of health is crossed (applyDamage below). Emptied by hand it was heard by no
+            -- listener; the game's own effect for it, run in 1.9.2, held the bar at nothing for good ("his yellow shield
+            -- never regenerates", the fish boss gone from both screens, 11-26). Not run any more.
+            local floor = game.partnerPostureFloor(actor)
+            if posture > floor then
+                game.setPosture(actor, math.max(floor, posture - postureDamage))
             end
         end
         local left = math.max(0, hp - amount)
@@ -2784,6 +3402,10 @@ return function(api)
             if valid(boss) and foeBars[boss:GetAddress()] then
                 return
             end
+            -- (1.9.31) The game's own bar on a boss that may have one already (the mod's, for the partner's fight): one bar.
+            if valid(boss) and not showingRemoteBoss and game.dedupeAfterRegister then
+                pcall(game.dedupeAfterRegister, boss)
+            end
             if valid(boss) and not showingRemoteBoss and mirroredAt[boss:GetAddress()] and game.bossAt(boss:GetAddress(), boss) then
                 -- This game's own fight with a boss it showed for another player's: its own from now on. (A guest who
                 -- started first had the host's own fight taken for a mirror, ended with the guest's: walls open, bar gone,
@@ -2838,10 +3460,32 @@ return function(api)
             if valid(boss) then
                 local addr = boss:GetAddress()
                 if bosses[addr] then
-                    log("Boss fight over: " .. boss:GetFName():ToString())
+                    -- (1.9.5) Said a moment on, and only if its bar didn't come straight back: the host's log had "Boss
+                    -- fight over" ten times in fights still on (11-26), its bar back each time. Those are counted.
+                    local fname = boss:GetFName():ToString()
+                    local okId, id = pcall(function() return game.enemyId(boss, addr) end)
+                    id = okId and id or fname
+                    if game.after then
+                        game.after(0.9, function()
+                            if bosses[addr] == fname then
+                                if game.noteBarFlicker then game.noteBarFlicker(id) end
+                            else
+                                log("Boss fight over: " .. fname)
+                            end
+                        end)
+                    else
+                        log("Boss fight over: " .. fname)
+                    end
                 end
                 game.bossUnregAt = game.bossUnregAt or {}
                 game.bossUnregAt[addr] = os.clock()
+                -- (1.9.32) A boss dead, its fight over: a bar left up over another body of its kind, with no fight of its
+                -- own, goes too (11-28 23:24: GuHe killed, a bar stayed on the screen over a leftover QiShu_Du body).
+                if game.isDead and game.isDead(boss) and game.after and game.sweepKindBars then
+                    local kind = className(boss)
+                    game.after(1.0, function() pcall(game.sweepKindBars, kind) end)
+                    game.after(3.0, function() pcall(game.sweepKindBars, kind) end)
+                end
                 if game.shownBarWidget then
                     game.shownBarWidget[addr] = nil
                 end
@@ -2881,7 +3525,31 @@ return function(api)
     -- The other player's game started a fight with this boss: show its health bar here too (our copy of the
     -- boss mirrors the host's health, so the bar follows the real fight).
     -- Sweep dead, duplicate, or orphaned boss HP bars from PBZHUDLayout so a dead boss bar never stays stuck on screen.
+    -- (1.9.32) Every bar over a body of this kind (class name) with no live fight of its own here: hidden.
+    function game.sweepKindBars(kind)
+        local hud = FindFirstOf("PBZHUDLayout")
+        if not (valid(hud) and kind) then
+            return
+        end
+        local n = 0
+        for _, bar in ipairs(bossBarList(hud)) do
+            local okV, v = pcall(function() return bar:IsVisible() end)
+            local okW, who = pcall(function() return bar.Character end)
+            if okV and v == true and okW and valid(who) and className(who) == kind then
+                local a = who:GetAddress()
+                local live = bossActors[a] ~= nil and not game.isDead(who) and not game.isOrphan(who)
+                if not live then
+                    game.collapseBar(bar)
+                    n = n + 1
+                end
+            end
+        end
+        if n > 0 then
+            log(string.format("Boss bars: %d left over a %s body after its fight hidden.", n, kind))
+        end
+    end
     game.cleaningBars = false
+    game.staleBarAt = {}        -- (1.9.29) bar address -> when it was first seen over no one
     function game.cleanBossBars(forceAll, hud)
         if game.cleaningBars then
             return
@@ -2897,8 +3565,25 @@ return function(api)
                 foeSet[baddr] = true
             end
         end
-        local seenChar = {}
-        for _, bar in ipairs(bossBarList(hud)) do
+        local now = os.clock()
+        local list = bossBarList(hud)
+        -- (1.9.31) One bar per boss: the one the game registered last (game.newBar), else the last of them. Two on one boss
+        -- came to whoever joined a fight second (both PCs, 11-28): the mod's bar for the partner's fight, then the game's own
+        -- as they walked in. The HUD keeps one handle per boss (PBZHUDLayout.RegisterBossHandles, a map), so the first bar
+        -- stood with no handle, and nothing ever took it down. Before, a second bar here was taken for the boss's whole fight
+        -- going (UnRegisterBossHPBar on it): the game's own bar went, the orphan stayed. Now the extra one is only hidden.
+        local keepFor = {}
+        for _, bar in ipairs(list) do
+            local okV, v = pcall(function() return bar:IsVisible() end)
+            local okW, who = pcall(function() return bar.Character end)
+            if not foeSet[bar:GetAddress()] and okV and v == true and okW and valid(who) then
+                local c, b = who:GetAddress(), bar:GetAddress()
+                if game.newBar[c] == b or keepFor[c] ~= game.newBar[c] then
+                    keepFor[c] = b
+                end
+            end
+        end
+        for _, bar in ipairs(list) do
             local baddr = bar:GetAddress()
             local okVis, isVis = pcall(function() return bar:IsVisible() end)
             if not foeSet[baddr] and (forceAll or (okVis and isVis == true)) then
@@ -2906,18 +3591,31 @@ return function(api)
                 local wValid = okW and valid(who)
                 local wAddr = wValid and who:GetAddress() or nil
                 local wDead = wValid and game.isDead and game.isDead(who)
-                local dup = wAddr and seenChar[wAddr]
-                if forceAll or wDead or dup or (not wValid and next(bossActors) == nil) then
+                if not forceAll and not wDead and wAddr and keepFor[wAddr] and keepFor[wAddr] ~= baddr then
+                    game.hideDupBar(bar, wAddr)
+                    goto nextBar
+                end
+                -- (1.9.29) A bar over a leftover body (game.isOrphan), or over no one for 2 s and more, goes even with
+                -- another fight on: 11-28 17:14 two bars, the old fight's left up as the new one's came (it went only
+                -- when no fight at all was on).
+                local wOrphan = wValid and game.isOrphan and game.isOrphan(who)
+                if wValid then
+                    game.staleBarAt[baddr] = nil
+                elseif not game.staleBarAt[baddr] then
+                    game.staleBarAt[baddr] = now
+                end
+                local stale = not wValid and now - game.staleBarAt[baddr] >= 2.0
+                if forceAll or wDead or wOrphan or (not wValid and (next(bossActors) == nil or stale)) then
                     if wValid and (okVis and isVis == true) then
                         pcall(function() hud:UnRegisterBossHPBar(who) end)
                     end
-                    if forceAll or next(bossActors) == nil then
+                    if forceAll or next(bossActors) == nil or wDead or wOrphan or stale then
                         game.collapseBar(bar)
+                        game.staleBarAt[baddr] = nil
                     end
-                elseif wAddr then
-                    seenChar[wAddr] = true
                 end
             end
+            ::nextBar::
         end
         game.cleaningBars = false
     end
@@ -3976,6 +4674,11 @@ return function(api)
                 ok, activated = pcall(function() return asc:TryActivateAbilityByClass(cls, true) end)
             end
         end
+        -- (1.9.5) Still refused: the state the move needs given for its start (the drunk sword's Drunk and Tipsy combos,
+        -- the Snaps, the weapon swaps: 17 moves on the host's figure of the guest, 11-26). bossfix.lua.
+        if not (ok and activated) and game.forceAbility and game.forceAbility(ghost, asc, cls) then
+            ok, activated = true, true
+        end
         holdGhost(ghost)            -- (each ghost of a party its own: one timer for all held every other ghost too)
         ghostMoveAt = os.clock()
         if not (ok and activated) and not loadTried["refused " .. classPath] then
@@ -4071,6 +4774,51 @@ return function(api)
             end)
         end
         return found
+    end
+
+    -- (1.8.1) The game's own shield break on it, for a shield broken in the other world: its shield ability's
+    -- OnShieldBroken (the break's animation, its opening, its effect), by the ability as the game has it on this enemy.
+    -- What answered ("OnShieldBroken"), or nil: none of its abilities is a shield's.
+    local SHIELD_ABILITIES = { BP_ShieldPassiveBase_C = true, GA_MonsterShield_PassiveBase_C = true }
+    function game.breakShieldAsGame(actor, by)
+        local asc = abilitySystem(actor)
+        if not asc then
+            return nil
+        end
+        local found = {}
+        pcall(function()
+            asc.ActivatableAbilities.Items:ForEach(function(_, spec)
+                pcall(function()
+                    local s = spec:get()
+                    for _, list in ipairs({ s.NonReplicatedInstances, s.ReplicatedInstances }) do
+                        pcall(function()
+                            list:ForEach(function(_, a)
+                                pcall(function()
+                                    local inst = a:get()
+                                    if valid(inst) then
+                                        found[#found + 1] = inst
+                                    end
+                                end)
+                            end)
+                        end)
+                    end
+                end)
+            end)
+        end)
+        for _, inst in ipairs(found) do
+            local shield = false
+            pcall(function()
+                local cls, depth = inst:GetClass(), 0
+                while valid(cls) and depth < 12 and not shield do
+                    shield = SHIELD_ABILITIES[cls:GetFName():ToString()] == true
+                    cls, depth = cls:GetSuperStruct(), depth + 1
+                end
+            end)
+            if shield and pcall(function() inst:OnShieldBroken(by) end) then
+                return "OnShieldBroken"
+            end
+        end
+        return nil
     end
 
     -- This player's finishing move of a boss, the game's own, running now: its ability's name, or nil. The game's
@@ -4201,9 +4949,12 @@ return function(api)
                 end
             end
         end
+        -- (1.9.22) Why a move wasn't started, for puppets.lua's log: game.playWhy.
         if not (asc and valid(cls) and game.isAbilityClass(cls, classPath)) then
+            game.playWhy = not asc and "no ability system" or (not valid(cls) and "its class isn't loaded here" or "not an ability")
             return false
         end
+        game.playWhy = nil
         local function start()
             local ok, activated = pcall(function() return asc:TryActivateAbilityByClass(cls, true) end)
             return ok and activated == true
@@ -4214,7 +4965,15 @@ return function(api)
         -- (One walk of its moves: whether it has this one, and its own cooldown on it cleared if so. See clearCooldown.)
         local was, has = game.clearCooldown(asc, cls)
         if not has then
-            return pcall(function() asc:K2_GiveAbility(cls, 1, -1) end) and start()
+            if pcall(function() asc:K2_GiveAbility(cls, 1, -1) end) and start() then
+                return true
+            end
+            -- (1.9.5) The state it needs given for its start: bossfix.lua.
+            local forced = game.forceAbility ~= nil and game.forceAbility(actor, asc, cls) == true
+            if not forced then
+                game.playWhy = "given to it, and still it wouldn't start (a state it needs, or one that blocks it)"
+            end
+            return forced
         end
         -- (Has it and won't start: its own cooldown, as like as not. Refused all the same, for another reason, its stamp
         -- goes back as it was: left cleared, the move was there again at once for its own AI, a 30 s move the host's
@@ -4244,9 +5003,14 @@ return function(api)
                 return true
             end
         end
+        if game.forceAbility and game.forceAbility(actor, asc, cls) then
+            return true             -- (1.9.5: the state it needs given for its start)
+        end
         if was then
             game.clearCooldown(asc, cls, was)
         end
+        game.playWhy = (#running > 0 and "its running move cancelled, " or "") .. (was and "its cooldown cleared, " or "")
+            .. "and still it wouldn't start (a state it needs, or one that blocks it)"
         return false
     end
 
@@ -4815,8 +5579,12 @@ return function(api)
         HEAL_W = 1.0,               -- as much as having done the most damage
         HEAL_S = 4.0,               -- a turn's look each second, and a move's end waited for up to 2 s, fit in it
         MARGIN = 0.5,
-        HOLD_S = 6.0,
-        BOSS_HOLD_S = 10.0,
+        HOLD_S = 5.0,
+        BOSS_HOLD_S = 7.0,          -- (1.9.2: 10 before)
+        TURN_S = 9.0,               -- (1.9.2) held this long on one, it takes its turn on the other (who's done TURN_SHARE)
+        BOSS_TURN_S = 10.0,         -- (1.9.5: 12 before; the host took twice the guest's damage, 11-26)
+        TURN_SHARE = 0.2,           -- (1.9.5: 0.35 before)
+        TURN_NEAR_CM = 800,         -- (1.9.5) or the other stands this near it: a turn all the same, blows or none
         MOVE_WAIT_S = 2.0,
         GAME_HOLD_S = 15.0,         -- (not longer: with a day's wait a real boss turned to a guest, then no attack in a minute)
         GAME_WAIT_S = 1.5,          -- its picker's own wait, given back when the one it had was already ours
@@ -5077,6 +5845,8 @@ return function(api)
     function aim.turn(actor, f, best, near, picker)
         local now = os.clock()
         local hatred = actor.BP_PBZHatredManagerComponent
+        -- (1.9.6: no more putting a refused one on its list first, as 1.9.5 did: a boss made anew by a respawn, not yet in
+        -- its fight, was given the player at the bell 80 m off and walked there, 11-26 20:50.)
         if not valid(hatred) or hatred:CheckCanHatredTarget(best.body) == false then
             aim.refused(f, actor, best, now)
             return
@@ -5112,6 +5882,11 @@ return function(api)
     -- its moves now.
     function game.steerTarget(actor, addr, x, y, z, hp, players, boss, busy)
         if not x then
+            return
+        end
+        -- (1.9.6) A boss with no fight on (no bar up, either player's): not steered. One made anew by a respawn, before its
+        -- fight, was turned to a player at the bell and went there (11-26 20:50).
+        if boss and game.bossAt and not game.bossAt(addr, actor) then
             return
         end
         local now, at, near = os.clock(), { X = x, Y = y, Z = z }, {}
@@ -5169,6 +5944,19 @@ return function(api)
         end
         if f.slot ~= on.slot then
             f.slot, f.since, f.wantSince = on.slot, now, nil    -- (it turned by itself: its target out of its sight)
+        end
+        -- (1.9.2) Turns taken: held on one player TURN_S (a boss BOSS_TURN_S) while the other, in reach, has done a fair
+        -- share of the damage lately (TURN_SHARE of the one it's on), it goes for the other, as a boss in a real two-player
+        -- fight does, not the highest score for good (the owner's word, 11-26: "hits friend then me ... whos dealing
+        -- damage, hitting, close").
+        if best == on then
+            for _, who in ipairs(near) do
+                if who ~= on and now - f.since >= (boss and aim.BOSS_TURN_S or aim.TURN_S)
+                    and ((d[who.slot] or 0) >= aim.TURN_SHARE * math.max(1, d[on.slot] or 0)
+                        or (who.dist or 1e9) <= aim.TURN_NEAR_CM) then
+                    best, lead = who, aim.MARGIN
+                end
+            end
         end
         if best == on or lead < aim.MARGIN or now - f.since < (boss and aim.BOSS_HOLD_S or aim.HOLD_S) then
             f.wantSince = nil
@@ -6348,9 +7136,11 @@ return function(api)
         end
         local w, now = game.dustWatch, os.clock()
         local addr = pawn:GetAddress()
+        -- (1.9.2) The first body seen too: a wallet read low as the world loaded and then the saved amount was sent whole as
+        -- a gain, the partner paid it (11-26: +193525 three seconds after joining; +620746 and +435181 in older logs).
         if addr ~= w.addr then
-            w.quietUntil = w.addr and now + w.QUIET_S or w.quietUntil     -- (a new body, not the first one seen)
-            w.bodyUntil = w.addr and now + w.QUIET_S or w.bodyUntil
+            w.quietUntil = now + w.QUIET_S
+            w.bodyUntil = now + w.QUIET_S
             w.addr = addr
         end
         -- (Not a scene: a boss's dust comes in its death scene, and the partners' share of it was lost.)
@@ -8020,7 +8810,13 @@ return function(api)
                 local name = c:GetFName():ToString()
                 if chestOpen(c) then
                     retiring[name], owed[name] = nil, nil
-                    if closedNear[name] then
+                    -- (1.9.2b) Told once a minute at most: one chest read closed and open again every second was told
+                    -- 25 times in a row (11-26, BP_Chest_C_UAID_60CF84809909C2D402_1558658538).
+                    chests.toldAt = chests.toldAt or {}
+                    if closedNear[name] and os.clock() - (chests.toldAt[name] or -1e9) < 60 then
+                        offered[name] = true
+                    elseif closedNear[name] then
+                        chests.toldAt[name] = os.clock()
                         offered[name] = true    -- (opened just now: its things go by what the game gives)
                         report(name, game.successTags(c))
                     elseif offer and not offered[name] then
@@ -8515,6 +9311,32 @@ return function(api)
         end
         local okC, cn = pcall(function() return cls:GetFName():ToString() end)
         if not (okC and type(cn) == "string" and cn:find("^BP_Monster")) then
+            return nil
+        end
+        local ok, actor = pcall(spawnAt, cls, { X = x, Y = y, Z = z }, yaw or 0)
+        return (ok and valid(actor)) and actor or nil
+    end
+
+    -- (1.9.15) A fight's prop that only the host's game makes (bossfix.lua's mirrored props: from a boss's passive or AI,
+    -- which a copy never runs), spawned here by its class where the host's is. Only these classes.
+    game.PROP_SPAWN_OK = { BP_MengHua_Energy_C = true, BP_LionDance_Area_C = true, BP_LionDancing_Link_C = true }
+    function game.spawnProp(classPath, x, y, z, yaw)
+        if type(classPath) ~= "string" or not classPath:match("^/[%w_/%-]+%.[%w_%-]+$") or #classPath > 256 then
+            return nil
+        end
+        if not game.PROP_SPAWN_OK[classPath:match("%.([%w_%-]+)$") or ""] then
+            return nil
+        end
+        local cls = StaticFindObject(classPath)
+        if not valid(cls) and type(LoadAsset) == "function" and not game.spawnClassTried[classPath] then
+            game.spawnClassTried[classPath] = true
+            local pkg = classPath:match("^([^%.]+)")
+            if pkg then
+                pcall(LoadAsset, pkg)
+                cls = StaticFindObject(classPath)
+            end
+        end
+        if not valid(cls) then
             return nil
         end
         local ok, actor = pcall(spawnAt, cls, { X = x, Y = y, Z = z }, yaw or 0)

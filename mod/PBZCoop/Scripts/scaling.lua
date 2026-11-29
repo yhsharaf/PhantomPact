@@ -119,7 +119,30 @@ return function(api)
         if api.coop.isHost() and net.heldAlive and net.heldAlive[addr] then
             scaled[addr] = name
             noteMax(addr, e)
+            -- (1.9.5) Marked as one this file never scaled itself: taken back from the guest's game, it's looked at as new.
+            if not (scaledAs[addr] and scaledAs[addr].name == name) then
+                scaling.adopted = scaling.adopted or {}
+                scaling.adopted[addr] = name
+            end
             return true
+        end
+        -- (1.9.5) One that came to this world already the guest's to run, now this game's: never given co-op's numbers here,
+        -- it fought at the game's own (ChangHong's third try, 87500 of 148750 on both screens, 11-26). Scaled now, by the
+        -- share it has (scaleAttr), unless a partner's line already gave it more than its own most.
+        -- (Only one still at its kind's own most, as a body of its kind was before this file scaled it: one the guest's
+        -- game had scaled already, scaled again here, stood at 225%. The bench, 11-16, above.)
+        if api.coop.isHost() and scaling.adopted and scaling.adopted[addr] then
+            local was = scaling.adopted[addr]
+            scaling.adopted[addr] = nil
+            local base = scaling.baseMost and scaling.baseMost[(name:gsub("_%d+$", ""))]
+            local now = mostOf(e, true)
+            if was == name and not (scaledAs[addr] and scaledAs[addr].name == name) and base and now
+                and now <= base * 1.01 then
+                scaled[addr] = nil
+                log(string.format("Co-op difficulty: %s, taken back from the other game at its own health (%.0f): given "
+                    .. "co-op's now.", name, now))
+                return false
+            end
         end
         if scaled[addr] ~= name then
             return false
@@ -145,6 +168,13 @@ return function(api)
     -- breaks. (Her health since then: capped, below.)
     local scaledPosture = {}        -- enemy address -> { name, max, p, players }: what its most posture was scaled to
     local function scalePosture(set, addr, name, p, players, factor)
+        -- (1.9.7) A guest's copy whose guard bar's most the host's line gives (coop.lua, game.postureFromHost): the host's,
+        -- not one of its own. Each side scaling its own, the two bars differed.
+        if not api.coop.isHost() and game.postureFromHost and game.postureFromHost[addr] then
+            local okM, nowM = pcall(function() return set.Shachi_Max.CurrentValue end)
+            scaledPosture[addr] = (okM and type(nowM) == "number") and { name = name, max = nowM, p = p, players = players } or nil
+            return
+        end
         local rec = scaledPosture[addr]
         local ok, now = pcall(function() return set.Shachi_Max.CurrentValue end)
         if rec and rec.name == name and ok and type(now) == "number" and now >= rec.max * 0.99 then
@@ -177,6 +207,38 @@ return function(api)
     local capped = {}               -- enemy address -> { name, most, f, hp }: its game's most, what it had at the last look
     local fought = {}               -- boss address -> { name, hp, max }: what it had at the last tick
     local BLOW_MOST = 0.5
+
+    -- (1.9.7) Host: a boss this game runs, in a fight the partner is in, that this file never gave co-op's numbers (a fight
+    -- begun before the partner came, taken for one fought alone; one taken back from the guest's game): given them at the
+    -- next pass, by the share it has. LionDancer P2 fought at the game's own 98700 health and 14829 guard on the host while
+    -- the guest's copy had co-op's 29658 guard: half a bar there from the start, the two screens apart (11-26 21:48).
+    scaling.ensureSaid = {}
+    function scaling.ensureScaled(actor, addr, id)
+        if net.party or not api.coop.isHost() or (net.heldAlive and net.heldAlive[addr]) then
+            return
+        end
+        local ok, fname = pcall(function() return actor:GetFName():ToString() end)
+        if not ok or type(fname) ~= "string" then
+            return
+        end
+        local why = nil
+        if soloFights[addr] then
+            soloFights[addr] = nil
+            why = "its fight began before your partner came"
+        end
+        local as = scaledAs[addr]
+        if not (as and as.name == fname) then
+            if scaled[addr] == fname then
+                scaled[addr] = nil
+            end
+            why = why or "it had the game's own numbers"
+        end
+        if why and not scaling.ensureSaid[fname] then
+            scaling.ensureSaid[fname] = true
+            log("Co-op difficulty: " .. tostring(id or fname) .. " is in a fight with your partner and " .. why
+                .. ": given co-op's numbers now.")
+        end
+    end
 
     -- Whether its guard bar still has the most it was given here: the same body, whatever was written of its health.
     function scaling.guardKept(actor, addr)
@@ -328,6 +390,13 @@ return function(api)
     local scaledHealth = {}         -- a guest: enemy address -> { name, max }: the most health its scaling left it at
     local function scaleHealth(set, addr, name, factor)
         if api.coop.isHost() then
+            -- (1.9.5) Its kind's own most, before this: see same(), for one taken back from the guest's game.
+            pcall(function()
+                if factor > 1.001 then
+                    scaling.baseMost = scaling.baseMost or {}
+                    scaling.baseMost[(name:gsub("_%d+$", ""))] = set.Health_Max.CurrentValue
+                end
+            end)
             return scaleAttr(set, "Health", "Health_Max", factor)
         end
         local rec = scaledHealth[addr]

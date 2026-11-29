@@ -144,6 +144,8 @@ return function(api)
         lead = nil,               -- party: who net stands for: a guest's host, or the host's first guest who's here
         ghostSlots = {},          -- party: ghost address -> slot
         hitHere = {},             -- client: enemy id -> this player hit it
+        breakWatch = {},          -- client: enemy id -> when a guard blow went with no break (its break may follow)
+        guardBlowAt = {},         -- client: enemy id -> when this player's last blow took its guard (posture)
         postureTicks = {},        -- client: enemy id -> since when its posture has been above this copy's
         postureFull = {},         -- client: enemy id -> the guard its copy stood at when found at its own most, under the host's
         guestRuns = {},           -- host: enemy id -> true while the guest's game runs it (see handover)
@@ -546,6 +548,9 @@ return function(api)
                 p.ghostHoverUntil = nil
             elseif p.ghostLandedAt and os.clock() - p.ghostLandedAt < GHOST_FAILED_LANDING_S then
                 p.ghostHoverUntil = os.clock() + GHOST_HOVER_S
+            elseif gap > GHOST_SNAP_CM then
+                -- (1.9.5: further than that it's put there at once, below, no glide: "gliding 1999934 cm" said otherwise.)
+                log("Ghost placed by the other player: they're " .. math.floor(gap / 100) .. " m higher or lower.")
             else
                 log("Ghost gliding: the other player is " .. math.floor(gap) .. " cm higher or lower.")
             end
@@ -570,6 +575,13 @@ return function(api)
         return true
     end
 
+    -- (1.8) Turned only when it turns: written every frame it stood still, one more call into the game each time.
+    function net.turnGhost(p, curYaw, yaw)
+        if math.abs((yaw - curYaw + 180) % 360 - 180) > 0.2 then
+            p.ghost:K2_SetActorRotation({ Pitch = 0.0, Yaw = yaw, Roll = 0.0 }, false)
+        end
+    end
+
     -- The ghost's speed is the partner's own along the path being played, plus a pull back onto it if it has drifted, so
     -- it stays on the path at any speed instead of trailing behind. Its own movement keeps it on the ground and plays the
     -- game's locomotion animations.
@@ -577,22 +589,22 @@ return function(api)
         if not valid(p.ghost) or p.target == nil or (p.ghostWalks and not valid(p.ghostCmc)) then
             return
         end
-        local cur
-        if net.party then
-            -- Three of these a frame: nothing for a ghost nobody sees, and its place straight from memory (game.where).
-            if p.ghostHidden then
-                return
-            end
-            local x, y, z = game.where(p.ghost, p.ghostAddr)
-            if x == nil then
-                return
-            end
-            cur = p.spot or {}
-            cur.X, cur.Y, cur.Z = x, y, z
-            p.spot = cur
-        else
-            cur = p.ghost:K2_GetActorLocation()
+        -- (Its place straight from memory (game.where), for two players too since 1.8: steering the figure was the
+        -- mod's biggest cost on a slow host, 20-40 ms a second, each call into the game counting.)
+        if p.ghostHidden then
+            return
         end
+        -- (1.9.23: on a boat, set on the rider's spot with a boat under it: boat.lua.)
+        if p.boatRide and net.boatSteer and net.boatSteer(p) then
+            return
+        end
+        local x, y, z = game.where(p.ghost, p.ghostAddr)
+        if x == nil then
+            return
+        end
+        local cur = p.spot or {}
+        cur.X, cur.Y, cur.Z = x, y, z
+        p.spot = cur
         local t = p.target
         if p.ghostHidden or (p.ghostWalks and glideGhost(p, cur, t)) then
             return
@@ -618,7 +630,7 @@ return function(api)
                 p.ghost:K2_SetActorLocation({ X = cur.X + dx * bp, Y = cur.Y + dy * bp, Z = cur.Z },
                     false, {}, false)
             end
-            p.ghost:K2_SetActorRotation({ Pitch = 0.0, Yaw = smYaw, Roll = 0.0 }, false)
+            net.turnGhost(p, curYaw, smYaw)
             return
         end
         if p.ghostWalks then
@@ -632,10 +644,13 @@ return function(api)
             local speed = math.sqrt(vx * vx + vy * vy)
             if speed > GHOST_STILL then
                 -- PBZ leaves MaxWalkSpeed at 0 on an unpossessed Hun (its locomotion system sets it for players).
-                p.ghostCmc.MaxWalkSpeed = math.min(GHOST_MAX_SPEED, speed)
+                local walk = math.min(GHOST_MAX_SPEED, speed)
+                if math.abs(walk - (p.walkSet or -1)) > 2 then      -- (written only when it changes)
+                    p.ghostCmc.MaxWalkSpeed, p.walkSet = walk, walk
+                end
                 p.ghost:AddMovementInput({ X = vx / speed, Y = vy / speed, Z = 0.0 }, 1.0, false)
             end
-            p.ghost:K2_SetActorRotation({ Pitch = 0.0, Yaw = smYaw, Roll = 0.0 }, false)
+            net.turnGhost(p, curYaw, smYaw)
             return
         end
         local a = 1 - math.exp(-16.0 * gdt)
@@ -897,11 +912,33 @@ return function(api)
     end
 
     -- Sync off, the partner gone, a respawn: open every fog wall we closed for the other player's boss fights.
+    -- (1.9.30) Not the walls of a fight of this game's own still on (its own bar, its boss alive within 60 m of the wall): they
+    -- are the game's too. 11-28 18:21: sync ended mid-fight, the arena opened, the guest went out and the boss after them, to
+    -- the bell.
     local function reopenFog()
+        local own = {}
+        for _, boss in ipairs(game.bossActors and game.bossActors() or {}) do
+            if valid(boss) and not (game.isMirrorBar and game.isMirrorBar(boss)) and not game.isDead(boss) then
+                local ok, at = pcall(function() return boss:K2_GetActorLocation() end)
+                if ok and at then
+                    own[#own + 1] = at
+                end
+            end
+        end
+        local kept = 0
         for _, at in pairs(net.foggedBosses) do
-            if game.setBossFog then
+            local mine = false
+            for _, b in ipairs(own) do
+                mine = mine or gap3d(b, at) <= 6000
+            end
+            if mine then
+                kept = kept + 1
+            elseif game.setBossFog then
                 pcall(game.setBossFog, at, false)
             end
+        end
+        if kept > 0 then
+            log("Fog walls: " .. kept .. " left shut, this game's own boss fight still on there.")
         end
         net.foggedBosses = {}
     end
@@ -981,12 +1018,18 @@ return function(api)
     -- A boss goes by its fight (handover.bossGoes): the guest's game runs one the guest is fighting and the host isn't.
     -- With three or more, one asleep here is each guest's own to run a copy of meanwhile (handover.asleepHere).
     local handover = {
-        APART_CM = 2500,        -- the two players further apart than this are apart
-        TOGETHER_CM = 1500,     -- and back within this, together
-        NEARER_CM = 1000,       -- an enemy changes hands once it's this much nearer the other player
+        -- (1.9.1: wider apart and nearer before a change, held longer after one: walking 15-25 m apart, the two had the
+        -- same enemies change hands 86 times in 25 minutes (11-25), and each change could jump an enemy on one screen.)
+        APART_CM = 3500,        -- the two players further apart than this are apart
+        TOGETHER_CM = 1200,     -- and back within this, together
+        NEARER_CM = 1500,       -- an enemy changes hands once it's this much nearer the other player
         FIGHT_CM = 3000,        -- one after the host and this close to it is in the host's fight
         QUIET_S = 2.0,          -- this long with no line from the guest's game, it's the host's again
         RETRY_S = 10.0,         -- and isn't handed over again this soon
+        HOLD_S = 15.0,          -- (1.8.2) one handed over stays the guest's game's at least this long
+        TOGETHER_S = 8.0,       -- and isn't taken back for the two being together till they've been so this long
+        AGAIN_S = 12.0,         -- one taken back isn't handed over again this soon
+        givenAt = {},           -- host: id -> os.clock() when it was handed over
         on = false,             -- host, this round: the two are apart, and the guest's game may run enemies
         seen = {},              -- host: id -> { hp, posture, addr } of a copy the guest's game runs, as left last turn
         since = {},             -- host: id -> net.frameNow when it was handed over
@@ -1242,17 +1285,38 @@ return function(api)
                         local cls = cpath and cpath:match("%.([^%.]+)$") or ""
                         -- Whitelist DYN strictly to true dynamic boss splits/summons (StuntDouble & For<Boss>*),
                         -- NEVER real bosses or _Stand_C stand-ins (prevents duplicate bosses & fake heal spam!)
-                        if cpath and cpath:find("^/") and net.dynClassOK and net.dynClassOK(cls) then
+                        -- (1.9.6) And a boss's summons, marked so by the game (GE_SummonLabel): LionDancer P2's
+                        -- DaTouWaWa stood on the host's screen alone, a guest's blows went through them (11-26). Told
+                        -- with S: a guest copies those whatever their class.
+                        -- (1.9.12: a summon that is a boss too, told S as well: LengTu's phases summon whole bosses
+                        -- (GA_LengTu_SummonPassive_P1..P5: PengMeng, HuaShan, GuiChai, FengXueDaoKe, Vessels, FemaleDolls,
+                        -- LionDancer, LeiDang), the same summon system as LionDancer's (GA_SummonPassive_MonsterBase). A
+                        -- level's own boss never has the label, and a guest with a copy of that name already skips it.)
+                        local summon = net.isSummon and net.isSummon(actor, name)
+                        -- (1.9.13: one the game made a helper of the players is told A; a summon's spot markers never.)
+                        local ally = net.isAlly and net.isAlly(actor, name)
+                        if net.markerClass and net.markerClass(cls) then
+                            summon, ally = false, false
+                        end
+                        if cpath and cpath:find("^/") and net.dynClassOK and (summon or ally or net.dynClassOK(cls)) then
                             net.dynSent[name] = dnow
-                            sendEvent("DYN", name, cpath, string.format("%.0f %.0f %.0f %.0f", x, y, z, yaw))
+                            sendEvent("DYN", name, cpath, string.format("%.0f %.0f %.0f %.0f%s", x, y, z, yaw,
+                                ally and " A" or (summon and " S" or "")))
                         end
                     end
                 end
-                net.sendEnemyLine(number, string.format("%d %.0f %.0f %.0f %.0f %.0f %.0f %.1f %.1f %d %s", number,
+                -- (1.9.7) And a boss's guard bar's most, so a guest's copy has the same bar as this one: each side scaled
+                -- its own before, and LionDancer P2's showed half on the guest's screen from the start.
+                local pmost = boss % 2 == 1 and game.postureMax and game.postureMax(actor) or nil
+                net.sendEnemyLine(number, string.format("%d %.0f %.0f %.0f %.0f %.0f %.0f %.1f %.1f %d %s%s", number,
                     x, y, z, yaw, vx == vx and vx or 0, vy == vy and vy or 0, hp * f, maxhp * f, boss,
-                    posture ~= nil and string.format("%.1f", posture) or "-"))
+                    posture ~= nil and string.format("%.1f", posture) or "-",
+                    (pmost and pmost == pmost and pmost > 0) and string.format(" %.0f", pmost) or ""))
             end
-            if aggro and game.hateGhost then
+            -- (1.9.13: not a helper of the players: no player is its foe to turn it to.)
+            -- (1.9.21: nor one in the host's turn, handover.byTarget: held on the host, not steered back to the guest.)
+            if aggro and game.hateGhost and not (net.isAlly and net.isAlly(actor, name))
+                and not (handover.hostTurnUntil and os.clock() < (handover.hostTurnUntil[name] or 0)) then
                 aggroParty(actor, addr, x, y, z, hp, name)
             end
         end
@@ -1264,6 +1328,10 @@ return function(api)
     -- A host reports its hits on one the guest's game runs (handover), the other way round.
     -- With the reaction the hit made here (puppets.reactionOf: montage, position, hit state), for the enemy itself to show.
     local function reportHit(id, enemy, hpDamage, postureDamage, lethal, finisher)
+        -- (1.9.1) What a barrel's blast took off it here just now: the blast's, which the host's world has too.
+        if isClient() and not lethal and api.breakables and api.breakables.blastHit and api.breakables.blastHit(enemy) then
+            return
+        end
         if net.enabled and (isClient() or net.guestRuns[id]) and valid(enemy) then
             local path, pos, tag
             if api.puppets and not lethal then
@@ -1271,6 +1339,16 @@ return function(api)
             end
             sendEvent("D", id, string.format("%.1f", hpDamage), string.format("%.1f", postureDamage or 0),
                 lethal and (finisher and "X" or "L") or "-", path or "-", string.format("%.2f", pos or 0), tag or "-")
+            -- (A guard blow told before its break: the copy breaks a frame or two after its bar empties, so the blow went
+            -- with no break, the host's bar was only written empty, its enemy never broke and filled again 6 s on. Looked
+            -- at for a moment after: a break that comes is told then, net.breakWatch.)
+            if isClient() and not lethal and (postureDamage or 0) > 0.5 and not (tag and tag:find("State.Break", 1, true)) then
+                net.breakWatch[id] = os.clock()
+            end
+            if isClient() and (postureDamage or 0) > 0.5 then
+                net.stats.postureTold = (net.stats.postureTold or 0) + 1
+                net.guardBlowAt[id] = os.clock()    -- (the bar's rise waits a round trip after it: syncEnemy's postureTicks)
+            end
             net.stats.hitsReported = (net.stats.hitsReported or 0) + 1
             if api.hitfx and hpDamage > 0.5 then
                 api.hitfx.ownHit(id, enemy)
@@ -1725,9 +1803,10 @@ return function(api)
                         if dPosture > 0.5 and prev.posture and game.partnerRefuses and game.setPosture
                             and not (hostOf and hostOf.Asleep)      -- (asleep there: this game runs its copy, its bar its own)
                             and ((hostOf and hostOf.Boss) or net.partnerBosses[name] or (game.bossTwin and game.bossTwin(actor, addr)))
-                            and game.partnerRefuses(actor, addr, true) then
+                            and (game.partnerRefuses(actor, addr, true) or "aside") ~= "aside" then
                             local own = game.hitStateOf and game.hitStateOf(actor)
                             broke = own ~= nil and own:find("State.Break", 1, true) ~= nil
+                            net.stats.postureHeld = (net.stats.postureHeld or 0) + 1
                             if not broke then
                                 game.setPosture(actor, prev.posture)
                                 posture = prev.posture
@@ -1752,6 +1831,21 @@ return function(api)
                                 game.setHealth(actor, hp)
                             end
                         end
+                    end
+                end
+            end
+            -- (This player's guard blow broke the copy a moment after it was told: the break told now, no damage, so the
+            -- host's enemy plays it too. reportHit's net.breakWatch.)
+            local bw = net.breakWatch[name]
+            if bw then
+                if os.clock() - bw > 0.8 then
+                    net.breakWatch[name] = nil
+                else
+                    local st = game.hitStateOf and game.hitStateOf(actor)
+                    if st and st:find("State.Break", 1, true) then
+                        net.breakWatch[name] = nil
+                        reportHit(name, actor, 0, 0, false)
+                        log(name .. " broke here after this player's blow: the break told to the host.")
                     end
                 end
             end
@@ -1817,6 +1911,10 @@ return function(api)
                 if api.puppets and not asleep then
                     api.puppets.follow(name, actor, r)
                 end
+                -- (1.9.7) A boss's guard bar's most, the host's: one shared bar on both screens.
+                if not asleep and r.Boss and r.PostureMax and r.PostureMax > 0 and game.setPostureMax then
+                    game.setPostureMax(actor, r.PostureMax)
+                end
                 if not asleep and (r.Boss or (game.bossTwin and game.bossTwin(actor, addr))) and game.watchBossBar then
                     game.watchBossBar(actor, addr, r.Posture)   -- (the host's bar: its breaks and fills, for this player's blows)
                 end
@@ -1831,8 +1929,19 @@ return function(api)
                     rHp, rMax = r.Hp and r.Hp * cap.most / r.MaxHp, cap.most
                 end
                 if game.setMaxHealth and rMax and maxhp and math.abs(rMax - maxhp) > 1 then
+                    local before = maxhp
                     game.setMaxHealth(actor, rMax)
                     maxhp = rMax        -- (what's kept for the next turn: the mod's own write is no write of the game's)
+                    -- (Its health carried along at the same share: raised to co-op's most with its health left at the
+                    -- game's own, a whole copy read 62% for a second, then "healed on the host" to full, the bar jumping
+                    -- each time the game set its numbers again, 11-24. Down too, never above the new most.)
+                    if game.setHealth and hp and before and before > 1 then
+                        local carried = math.min(rMax, hp * rMax / before)
+                        if math.abs(carried - hp) > 0.5 then
+                            game.setHealth(actor, carried)
+                            hp = carried
+                        end
+                    end
                 end
                 -- (The most the host's line says, co-op's, for the scaling's own notes of this copy: scaling.lineMost.)
                 if r.MaxHp and api.scaling and api.scaling.lineMost then
@@ -1893,7 +2002,11 @@ return function(api)
                     -- (Its most read only when the lift is due, and a copy found at it left be till its bar moves: read
                     -- every turn, a party's copies at full asked it 400 times a second with 20 about. The ninth review.)
                     net.postureTicks[name] = net.postureTicks[name] or os.clock()
-                    if os.clock() - net.postureTicks[name] >= HEAL_TICKS then
+                    -- (The wait only for a round trip after this player's own guard blow, which the host's line can't have
+                    -- in it yet. Otherwise the host's rise is followed at once: waited out every time, the bar climbed in
+                    -- one-second steps as the host's refilled, the yellow guard filling "glitchy", 11-24.)
+                    local wait = os.clock() - (net.guardBlowAt[name] or -1e9) < HEAL_TICKS and HEAL_TICKS or 0
+                    if os.clock() - net.postureTicks[name] >= wait then
                         local up = math.min(r.Posture, game.postureMax and game.postureMax(actor) or r.Posture)
                         if up > posture + 0.5 then
                             game.setPosture(actor, up)
@@ -1947,10 +2060,15 @@ return function(api)
         end
         local t = net.target
         if net.party or net.pvp or t == nil or net.ghostHidden or net.partnerGone or not sameMap(t) or net.localLoc == nil then
-            handover.on = false
+            handover.on, handover.togetherAt = false, nil
             return
         end
         handover.on = gap3d(net.localLoc, t) > (handover.on and handover.TOGETHER_CM or handover.APART_CM)
+        if handover.on then
+            handover.togetherAt = nil
+        elseif handover.togetherAt == nil then
+            handover.togetherAt = os.clock()
+        end
     end
 
     function handover.dist(x, y, z, o)
@@ -1977,6 +2095,14 @@ return function(api)
     -- here (its fight began in this game too), or a blow of theirs landed from near it. dh: how far it is from them.
     function handover.hostIn(name, addr, dh)
         if net.joinedBoss == name or (net.struck[name] and dh <= handover.FIGHT_CM) then
+            return true
+        end
+        -- (1.9.29) Or in a boss fight of this game's own (told as F 1), up, by it. 11-28 17:12: both back from a bell, the
+        -- guest walked in first and told its fight; this game's own on the boss began a second later, but its bar was read
+        -- as the mirror of the guest's, so the boss went to the guest's game for 11 s and back. Meanwhile the guest's own
+        -- fight there ended, the game's leaving-combat effect (GE_DodgeInvulnerable) came on him and was copied here:
+        -- invulnerable for both till the next reset.
+        if not net.party and net.toldFighting and net.deadSince == nil and dh <= handover.FIGHT_CM then
             return true
         end
         -- (No bar marked at this address, a table's look: nothing to walk. A party's guest asks this of each copy asleep
@@ -2076,6 +2202,83 @@ return function(api)
         return handover.dist(x, y, z, t) <= handover.FIGHT_CM
     end
 
+    -- (1.9.21) With both players by it, an enemy runs in the game of the player it's fighting. Near the host, the guest
+    -- had the host's enemies as copies: a boss's moves replayed as animations alone hurt no one and were silent (11-28,
+    -- ShuangGou: 43 of 157 moves ran for real on the guest's copy, 79 as animations alone, 35 refused), "they ignore me".
+    -- Far from the host, its game ran them itself and all was well. So: one the host's game runs that has gone for the
+    -- guest for TARGET_GIVE_S, both by it, goes to the guest's game; one the guest's game runs goes back when its moves have
+    -- gone for the host that long (after TARGET_HOLD_S there), or after TARGET_TURN_S with the host by it, for the host's
+    -- turn-taking (game.steerTarget) to choose again: enemies go from one player to the other, and the one they're after
+    -- always has the real one. A boss changes hands between its moves (give's moveWait), never at a phase's floor. Its
+    -- health and guard bar are the running game's, the other's copy takes them from its lines.
+    handover.TARGET_ON = true
+    handover.TARGET_GIVE_S, handover.TARGET_HOLD_S, handover.TARGET_BOSS_HOLD_S = 2.5, 6.0, 10.0
+    handover.TARGET_TURN_S, handover.TARGET_BACK_S = 10.0, 4.0
+    handover.aimSince, handover.backAt = {}, {}
+    -- (Back to the host by its turn's end: pointed at the host (game.aimCopy, its picker held) and the host's for a whole
+    -- turn, or the guest, who had just fought it, drew it straight back each time and the host never had one.)
+    handover.hostTurnUntil, handover.hostTurnAim = {}, {}
+    function handover.byTarget(name, actor, addr, x, y, z, runs, boss)
+        if not handover.TARGET_ON or net.party or net.pvp or net.arena or not isHost() then
+            return nil
+        end
+        -- (1.9.22: never a boss. Handed back and forth every 10-20 s (11-28 02:32, YanQianSui), each turn moved the copy
+        -- to the other player: the one whose game had her had the real boss, the other a copy whose moves mostly hurt no
+        -- one (8 of 32 for real on the guest's), "when I can hit her he can't". And each hand-back ended the giving game's
+        -- own fight (the guest's at 7 s: "the boss fight ... is over, the boss alive"). A boss stays the host's while the
+        -- host is up (the host-down hand-over still comes first), as before 1.9.21; its blows on the guest's figure there
+        -- reach the guest (figurehits.lua).)
+        if boss or name:sub(1, 3) ~= "sp:" then
+            return nil
+        end
+        local t = net.target
+        if t == nil or net.ghostHidden or net.partnerGone or not sameMap(t) or net.deadSince ~= nil or not net.localLoc then
+            return nil
+        end
+        if (game.isDead and game.isDead(actor)) or (boss and game.healthFloor and game.healthFloor(actor) >= 1) then
+            return nil
+        end
+        local dg, dh = handover.dist(x, y, z, t), handover.dist(x, y, z, net.localLoc)
+        if dg > handover.FIGHT_CM or dh > handover.FIGHT_CM then
+            return nil              -- (not both by it: the rules of near and far as before)
+        end
+        local now = os.clock()
+        local who
+        if runs then
+            local a = net.copyAim and net.copyAim[name]
+            who = (a and now - a.at < 3) and (a.host and "host" or "guest") or "guest"
+        else
+            who = game.enemyAfter and game.enemyAfter(actor, net.ghost) or "-"
+        end
+        if who ~= "host" and who ~= "guest" then
+            return runs
+        end
+        local rec = handover.aimSince[name]
+        if not rec or rec.who ~= who then
+            rec = { who = who, since = now }
+            handover.aimSince[name] = rec
+        end
+        if not runs then
+            if now < (handover.hostTurnUntil[name] or 0) then
+                return false        -- (the host's turn)
+            end
+            return who == "guest" and now - rec.since >= handover.TARGET_GIVE_S
+                and now - (handover.backAt[name] or -1e9) >= handover.TARGET_BACK_S
+        end
+        local given = handover.givenAt[name] or now
+        local hold = boss and handover.TARGET_BOSS_HOLD_S or handover.TARGET_HOLD_S
+        if who == "host" and now - rec.since >= handover.TARGET_GIVE_S and now - given >= hold then
+            return false
+        end
+        if now - given >= handover.TARGET_TURN_S then
+            -- (its turn with the guest over, the host by it: the host's turn now)
+            handover.hostTurnUntil[name] = now + handover.TARGET_TURN_S
+            handover.hostTurnAim[name] = true
+            return false
+        end
+        return true
+    end
+
     function handover.guestRuns(name, actor, addr, x, y, z)
         local runs = net.guestRuns[name] == true
         if x == nil or x ~= x or y ~= y or z ~= z then
@@ -2084,6 +2287,10 @@ return function(api)
         local want = false
         local boss = game.isBoss and game.isBoss(actor, addr)
         local dh = net.localLoc and handover.dist(x, y, z, net.localLoc) or 0
+        local byT = nil
+        if not (boss and handover.hostDownFor(x, y, z)) then
+            byT = handover.byTarget(name, actor, addr, x, y, z, runs, boss)
+        end
         -- (In its fight, or by this player in a fight of theirs with it still this game's: it stays, whatever the guest
         -- does. One further off is in no fight here: a guest's at another boss, as this player fought their own, stood
         -- held, asleep here, till that fight was over. And one held up by a floor of the game's own stays, its fight this
@@ -2091,6 +2298,8 @@ return function(api)
         -- guest's kill was then its death outside its script here. The review of 11-16.)
         if boss and handover.hostDownFor(x, y, z) and not (game.isDead and game.isDead(actor)) then
             want = true
+        elseif byT ~= nil then
+            want = byT              -- (1.9.21: both by it: the game of the player it fights)
         elseif boss and (handover.hostIn(name, addr, dh) or (not runs and ((net.toldFighting and dh <= ENEMY_RADIUS_CM)
             or (game.healthFloor and game.healthFloor(actor) >= 1)))) then
             want = false
@@ -2099,10 +2308,26 @@ return function(api)
         -- (Nothing new handed over while either player's boss bar is up: an arena's other fighters and a boss the codex
         -- doesn't call one, the gold-masked man of the first map, went to the guest's game mid-fight, and the host's own
         -- copy stood held at 1 health with its AI off.)
+        -- (1.8.2) One the guest's game runs isn't taken back the moment the two come within 15 m, nor in its first
+        -- seconds there: fighting side by side the two crossed that line again and again, the same five enemies changed
+        -- hands four times in 13 s, each change their AI started over, and one taken back was whole again here ("healed
+        -- on the host" on the guest's screen; a kill of the guest's refused here at full health). The bench, 11-25.)
+        -- (1.9.2) One the guest's game runs stays theirs while they're in a fight with it (struck by them in the last 10 s,
+        -- they within FIGHT_CM: realhits.lua keeps net.partnerHitAt): taken back mid-fight as the two
+        -- came together, then handed over again, the same three changed hands three times in 35 s (11-26), each change a
+        -- jump on one screen.
+        elseif runs and not boss and name:sub(1, 3) == "sp:" and net.partnerHitAt
+            and os.clock() - (net.partnerHitAt[name] or -1e9) < 10 and net.target
+            and handover.dist(x, y, z, net.target) <= handover.FIGHT_CM then
+            want = true
+        elseif runs and not boss and name:sub(1, 3) == "sp:" and not handover.on and handover.togetherAt
+            and (os.clock() - handover.togetherAt < handover.TOGETHER_S
+                or os.clock() - (handover.givenAt[name] or -1e9) < handover.HOLD_S) then
+            want = true
         elseif handover.on and name:sub(1, 3) == "sp:" and (runs or not (net.toldFighting or net.partnerFighting)) then
             local dg = handover.dist(x, y, z, net.target)
             if runs then
-                want = dh + handover.NEARER_CM >= dg
+                want = dh + handover.NEARER_CM >= dg or os.clock() - (handover.givenAt[name] or -1e9) < handover.HOLD_S
             else
                 -- (Within the guest's own reach: its game has it near, and sends what it does.)
                 -- (A boss in no fight too: this game wakes one for its own player alone, as they walk into its arena, and
@@ -2114,7 +2339,16 @@ return function(api)
             end
         end
         if want ~= runs then
-            handover.give(name, actor, addr, want)
+            local t = net.target
+            if byT ~= nil then
+                handover.give(name, actor, addr, want, want and "its target: it's after the other player, both by it"
+                    or "its target: after this player, or its turn with the other over")
+            else
+                handover.give(name, actor, addr, want, string.format("its turn: %.0f m from this player, %s from the other; %s",
+                    dh / 100, t and string.format("%.0f m", handover.dist(x, y, z, t) / 100) or "?",
+                    handover.on and "apart" or (handover.togetherAt and "together" or "the other's figure gone or hidden")))
+            end
+            return net.guestRuns[name] == true
         end
         return want
     end
@@ -2280,23 +2514,90 @@ return function(api)
     end
 
     -- Host: the guest's game runs it from now on (on), or this one does again.
-    function handover.give(name, actor, addr, on)
+    -- (1.8.3: why, for the log. A take-back in its first HOLD_S, only by its turn or its going out of reach, waits: 20 of
+    -- 37 hand-backs on the bench came within 8 s of the handover, four of them 0.7 s on, after 1.8.2's hold, by a way it
+    -- didn't cover. The partner gone, quiet, a lost fight, a reset take it back at once, as before.)
+    function handover.give(name, actor, addr, on, why)
+        if not on and (why == nil or why:find("^its turn") or why:find("^out of reach")) and not net.partnerGone
+            and not net.ghostHidden and os.clock() - (handover.givenAt[name] or -1e9) < handover.HOLD_S then
+            return
+        end
+        -- (1.9.5) A boss changes hands by its turn only between its moves (up to MOVE_WAIT_S): changed mid-swing, its copy
+        -- on the other screen was "put in" the move it wasn't in, a jump at the start of nearly every fight (11-26).
+        if why and (why:find("^its turn") or why:find("^its target")) and game.isBoss and game.isBoss(actor, addr)
+            and api.moves and api.moves.animOf then
+            handover.moveWait = handover.moveWait or {}
+            local busy = false
+            pcall(function()
+                local ai = api.moves.animOf(actor)
+                busy = ai ~= nil and valid(ai:GetCurrentActiveMontage())
+            end)
+            local since = handover.moveWait[name]
+            if not since or os.clock() - since > 10 then
+                since = os.clock()
+            end
+            handover.moveWait[name] = since
+            if busy and os.clock() - since < (handover.MOVE_WAIT_S or 3.0) then
+                return
+            end
+            handover.moveWait[name] = nil
+        end
         if on then
             net.guestRuns[name] = true
             net.guestLines[name] = nil
             handover.seen[name] = nil
             handover.since[name] = net.frameNow
-            log(name .. " is nearer the other player: their game runs it now.")
+            handover.givenAt[name] = os.clock()
+            if why and why:find("^its target") then
+                log(name .. " is after the other player: their game runs it now (" .. why .. ").")
+            else
+                log(name .. " is nearer the other player: their game runs it now.")
+            end
         else
+            handover.givenAt[name] = nil
+            if handover.backAt then
+                handover.backAt[name] = os.clock()      -- (1.9.21: byTarget waits TARGET_BACK_S before handing it over again)
+            end
+            handover.retryAt[name] = math.max(handover.retryAt[name] or 0, os.clock() + handover.AGAIN_S)
             handover.release(actor, addr, name)
-            log(name .. " is this game's to run again.")
+            -- (1.9.21: back by its turn's end: it goes for the host now, the host's turn.)
+            if handover.hostTurnAim and handover.hostTurnAim[name] then
+                handover.hostTurnAim[name] = nil
+                local _, me = getPlayer1()
+                if valid(me) and valid(actor) and game.aimCopy then
+                    game.aimCopy(actor, addr, me)
+                end
+            end
+            log(name .. " is this game's to run again" .. (why and (" (" .. why .. ")") or "") .. ".")
         end
         sendEvent("RUN", name, on and 1 or 0)
     end
 
     -- Host: a copy the guest's game ran is this world's own again: held no more, its own AI back. It takes what the guest's
     -- game last said it had left first: out of this player's reach it had no turns to follow that, and came back with more.
+    -- (1.9.29) This game runs it from here on: what was only copied onto it that keeps it from being hit or seen comes off
+    -- (pbz game.stripMirrored); its own game puts back what's really so. 11-28 17:12: the guest's game ended its fight
+    -- with YouLong, the effect of its going back (GE_DodgeInvulnerable, infinite, off only by what put it on) was copied to
+    -- the host's, and when the host's game took him back he kept it: no blow landed on him for either player.
+    function handover.stripCopied(actor, name)
+        -- (1.9.30) Its effects told anew from this game's first look: the set kept from the last time this game ran it made
+        -- that look tell nothing it had then too (11-28 18:11:44: its dive never told as it came on).
+        if net.geSeen then
+            net.geSeen[name] = nil
+        end
+        if not (game.stripMirrored and valid(actor)) then
+            return
+        end
+        local n, names = game.stripMirrored(actor)
+        if n and n > 0 then
+            log(name .. " is this game's to run now: what was only copied onto it came off (" .. tostring(names) .. ").")
+        end
+    end
+
     function handover.release(actor, addr, name)
+        if valid(actor) then
+            handover.stripCopied(actor, name)
+        end
         local r = net.guestLines[name]
         if r and valid(actor) and game.setHealth then
             local hp = game.getHealth(actor)
@@ -2349,7 +2650,7 @@ return function(api)
         end
         if net.guestRuns[name] then
             handover.retryAt[name] = os.clock() + handover.RETRY_S
-            handover.give(name, actor, actor:GetAddress(), false)
+            handover.give(name, actor, actor:GetAddress(), false, "the other player's fight with it lost")
         end
         if net.bossFull(actor) then
             log("The other player's fight with " .. name .. " is over with the boss alive: it starts over at full health.")
@@ -2363,7 +2664,10 @@ return function(api)
         local r = net.guestLines[name]
         if net.frameNow - (r and r.at or handover.since[name] or net.frameNow) > handover.QUIET_S then
             handover.retryAt[name] = os.clock() + handover.RETRY_S
-            handover.give(name, actor, addr, false)
+            handover.give(name, actor, addr, false, "no word of it from the other game for 2 s")
+            if net.guestRuns[name] then
+                return true
+            end
             return false
         end
         -- (Held, and its hits weighed, from the handover on, not from the guest's first line: in that round trip the host's
@@ -2467,6 +2771,15 @@ return function(api)
     -- Everything handed over goes back: sync off or on again, the partner gone or started anew, a rest, another map.
     function handover.reset()
         if isHost() then
+            -- (1.9.30) Back by a reset too (the host's respawn, sync off and on, a rest), not only by handover.release: what
+            -- only the guest's game had came off nowhere. 11-28 18:13: YouLong taken back so, the guest's game's dive and
+            -- low-health finisher window on him, under water and unhittable on both screens for 7 minutes.
+            for name in pairs(net.guestRuns) do
+                local actor = enemyByName[name]
+                if valid(actor) then
+                    handover.stripCopied(actor, name)
+                end
+            end
             for _, actor in pairs(net.heldAlive) do
                 -- (The hold's own floor alone, as release's.)
                 if valid(actor) and game.setMinHealth and (not game.healthFloor or game.healthFloor(actor) == HELD_HP) then
@@ -2509,7 +2822,7 @@ return function(api)
             local actor = names[name] == nil and enemyByName[name]
             if actor ~= nil and actor ~= false then
                 if valid(actor) then
-                    handover.give(name, actor, actor:GetAddress(), false)
+                    handover.give(name, actor, actor:GetAddress(), false, "out of reach of both players")
                 else
                     net.guestRuns[name], net.guestLines[name], handover.seen[name] = nil, nil, nil
                     sendEvent("RUN", name, 0)
@@ -2838,8 +3151,8 @@ return function(api)
         -- from before a handover pulled a copy back for a moment.
         local into = isHost() and net.guestLines or net.remoteEnemies
         for line in text:gmatch("[^\n]+") do
-            local n, x, y, z, yaw, vx, vy, hp, maxhp, boss, posture = line:match(
-                "^(%d+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+)$")
+            local n, x, y, z, yaw, vx, vy, hp, maxhp, boss, posture, pmost = line:match(
+                "^(%d+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+)%s*(%S*)$")
             local who = n and net.enemyNames[tonumber(n)]
             -- (Not a line from before its K, come in the same frame: it brought the dead enemy back here, and another of its
             -- class stood in for it, its hits sent for a dead one.)
@@ -2860,6 +3173,7 @@ return function(api)
                     -- (2, and 3 for a boss: asleep in the host's world with a guest by it. handover.asleepHere.)
                     r.Boss, r.Asleep = boss == "1" or boss == "3", boss == "2" or boss == "3"
                     r.Posture, r.at = num(posture), now
+                    r.PostureMax = pmost ~= "" and num(pmost) or nil
                     into[who.name] = r
                 end
             end
@@ -2906,6 +3220,16 @@ return function(api)
     end
 
     -- Host: whose game runs this enemy now ("1": the guest's, which sends its lines and moves from now on; see handover).
+    -- Host (1.9.2): the guest's game hasn't got one it was handed: this game's again at once, and not handed over for a while.
+    handlers.RUNNO = function(rest)
+        local name = (rest or ""):match("^(%S+)$")
+        local actor = name and enemyByName[name]
+        if isHost() and name and net.guestRuns[name] and valid(actor) then
+            handover.retryAt[name] = os.clock() + 20
+            handover.give(name, actor, actor:GetAddress(), false, "the other game hasn't got it loaded")
+        end
+    end
+
     handlers.RUN = function(rest)
         local name, on = (rest or ""):match("^(%S+) ([01])$")
         if not name or isHost() or net.party then
@@ -2920,10 +3244,16 @@ return function(api)
             net.mine[name] = nil            -- (the host's lines take it from here, and pair it up again)
             return
         end
+        local actor = enemyByName[name]
+        -- (1.9.2) Not in this world yet (not loaded, or not paired): it can't be run here, and the host's copy stood held,
+        -- run by no one, till the host's 2 s of quiet took it back (11-26, 18 s of an enemy frozen). Said at once.
+        if not valid(actor) then
+            sendEvent("RUNNO", name)
+            return
+        end
         net.mine[name] = true
         local r = net.remoteEnemies[name]
         net.remoteEnemies[name] = nil
-        local actor = enemyByName[name]
         if valid(actor) then
             local addr = actor:GetAddress()
             -- (A copy kept at its own game's most, net.capped: back at the host's numbers as this game takes it over, to
@@ -2946,6 +3276,9 @@ return function(api)
                 api.puppets.release(addr)   -- (its own AI back now, not when the host's lines run out)
             end
             handover.wake(name, addr)
+            if handover.stripCopied then
+                handover.stripCopied(actor, name)   -- (1.9.29: only what's really on it, from here on)
+            end
             -- (Handed over with the host's figure hidden (down, gone, in a scene): the host's figure off
             -- its list, and its AI started now if it stands stopped. It kept the hidden figure as its target and stood
             -- by the guest ~7 s before it fought them (the gold-masked man, 11-23 18:20).)
@@ -3072,6 +3405,8 @@ return function(api)
             net.hostKilled = {}
             net.guestKillSent = {}
             net.hitHere = {}
+            net.breakWatch = {}
+            net.guardBlowAt = {}
         end
     end
 
@@ -3124,8 +3459,32 @@ return function(api)
     end
 
     -- quiet: a death from before (BEATEN), not the end of a fight going on.
+    -- (1.8.2) Guest: one of this world's own enemies of that class, alive, paired with none of the host's, nearest where the
+    -- host's last stood (within 30 m), or nil. For a host's kill of one with no spawner's id that was never paired here:
+    -- its copy stood on alive (the HuaShan swordsman, the fire archer: "not matched here yet"), and this player had to
+    -- kill it themselves, or saw one the host never did.
+    function net.unpairedNear(r)
+        local paired = {}
+        for id, a in pairs(enemyByName) do
+            if net.remoteEnemies[id] ~= nil and valid(a) then
+                paired[a:GetAddress()] = true
+            end
+        end
+        local best, bestD = nil, 3000
+        for addr, e in pairs(reach.near) do
+            if not paired[addr] and valid(e.actor) and e.loc and not (game.isDead and game.isDead(e.actor)) then
+                local d = gap3d(e.loc, r)
+                if d < bestD and enemyClass(e.actor) == r.Class then
+                    best, bestD = e.actor, d
+                end
+            end
+        end
+        return best
+    end
+
     handlers.K = function(name, _, quiet)
         local actor = enemyByName[name]
+        local wasR = net.remoteEnemies[name]
         net.lethalPending[name] = nil
         if isClient() then
             -- (Told again, the host's re-tell after a gap: one already handled here, not standing alive, costs nothing. Each
@@ -3153,6 +3512,13 @@ return function(api)
             end
             if not valid(actor) then
                 actor = bring.own(name)
+            end
+            if not valid(actor) and wasR and wasR.Class and wasR.X and name:sub(1, 3) ~= "sp:" and not wasR.Boss then
+                actor = net.unpairedNear(wasR)
+                if valid(actor) then
+                    log("Host says " .. name .. " died; never paired here: this world's " .. tostring(wasR.Class)
+                        .. " nearest where it fell taken for it.")
+                end
             end
             local fought = net.hostBosses[name] or net.partnerBosses[name] or net.pendingBosses[name]
             local wasBoss = fought or (valid(actor) and game.isBoss and game.isBoss(actor))
@@ -3218,6 +3584,9 @@ return function(api)
                     -- The game's own death, at level 0 so it pays nothing here: the quiet kill skipped what listens for
                     -- deaths, and a quest waiting for the monsters to be dealt with (Fierce Axe) never moved, not even after
                     -- a reload.
+                    if net.onCopyDeath then
+                        pcall(net.onCopyDeath, actor, name)     -- (1.9.18: bossfix.lua logs what comes of it)
+                    end
                     if net.killWatched(actor, down) then
                         log("Host says " .. name .. " died; it dies here too.")
                         -- (Nothing of it is owed: with the host down, or up within its quiet after, no share of it
@@ -3237,6 +3606,9 @@ return function(api)
                         log("Host says " .. name .. " died; its death was refused here: tried again, then dissolved.")
                     end
                 elseif game.kill then
+                    if net.onCopyDeath then
+                        pcall(net.onCopyDeath, actor, name)
+                    end
                     game.kill(actor)
                     log("Host says " .. name .. " died; killed it here.")
                     if wasBoss then
@@ -3437,8 +3809,14 @@ return function(api)
                 if refused == "aside" and rtag ~= nil and rtag:find("State%.Break") then
                     refused = nil
                 end
-                if refused then
+                -- (1.8.2: not while it guards or deflects. The guest's copy took that posture by its game's own rules, as
+                -- this world's boss takes this player's guarded blows: thrown away, a guest never wore down a shield
+                -- boss's yellow bar, who guards most of the fight. No reaction of theirs on it then, as before.)
+                if refused and refused ~= "aside" then
+                    net.stats.partnerPostureRefused = (net.stats.partnerPostureRefused or 0) + 1
                     posture = 0
+                elseif (posture or 0) > 0.5 and bossLike then
+                    net.stats.partnerPostureTaken = (net.stats.partnerPostureTaken or 0) + 1
                 end
                 -- (A partner's own finishing move on a boss this game holds at its last point: taken, 395. The floor
                 -- off for this blow and the game's own kill then, the whole death, as by this player's own finishing
@@ -3489,9 +3867,10 @@ return function(api)
                     -- swordsman's at 4 on the bench), nothing filled it: it stood broken for good, broken again at every
                     -- break of the copy's. One already at 0 is filled the same, unless a refill waits already.)
                     if emptied and barAfter and game.setPosture then
-                        if barAfter > 0 then
-                            game.setPosture(actor, 0)
-                            game.postureEmptied[actor:GetAddress()] = os.clock()
+                        if barAfter > game.partnerPostureFloor(actor) then
+                            -- (1.9.2b: just above empty, not at it: the next real blow breaks it the game's way. See
+                            -- game.applyDamage.)
+                            game.setPosture(actor, game.partnerPostureFloor(actor))
                         elseif not game.postureEmptied[actor:GetAddress()] then
                             game.postureEmptied[actor:GetAddress()] = os.clock()
                         end
@@ -4007,14 +4386,93 @@ return function(api)
         return net.SYNC_SUMMONS ~= false and cls:find("_Summon", 1, true) ~= nil
     end
 
+    -- (1.9.6) Host: an enemy the game marks as a boss's summons (GE_SummonLabel), asked once a body. Not a player's own
+    -- Ctrl summons: those are allies, not enemies, and never in the enemy list this is asked of.
+    -- (1.9.10) A finisher both players may make at once: on a boss's summons (not a boss), whose finisher is the game's
+    -- way of handing out what they carry (the HouHouHou mask).
+    function net.execShareOK(name)
+        local actor = enemyByName[name]
+        if not valid(actor) then
+            return false
+        end
+        local addr = actor:GetAddress()
+        if (game.isBoss and game.isBoss(actor, addr)) or (game.bossTwin and game.bossTwin(actor, addr)) then
+            return false
+        end
+        local ok, cn = pcall(function() return actor:GetClass():GetFName():ToString() end)
+        if ok and type(cn) == "string" and cn:find("DaTouWaWa", 1, true) then
+            return true
+        end
+        return game.hasEffect ~= nil and game.hasEffect(actor, "GE_SummonLabel") == true
+    end
+
+    net.summonOf = {}
+    function net.isSummon(actor, name)
+        local addr = actor:GetAddress()
+        local rec = net.summonOf[addr]
+        local now = os.clock()
+        -- (1.9.11: a "no" asked again each second for its first 15 s: the game marks a summon a moment after it's made,
+        -- and one asked at once stayed "no" for good, no copy of it on the guest's screen, 6 of LionDancer's, 11-26 22:47.)
+        if rec == nil or rec.name ~= name or (not rec.yes and now - rec.at >= 1 and now - rec.first < 15) then
+            local yes = game.hasEffect ~= nil and game.hasEffect(actor, "GE_SummonLabel") == true
+            rec = { name = name, yes = yes, at = now, first = (rec and rec.name == name and rec.first) or now }
+            net.summonOf[addr] = rec
+        end
+        return rec.yes
+    end
+
+    -- (1.9.13) A summon the game put on the players' side: GE_SummonFactionOverride (Faction.Player, for good), in the
+    -- summon abilities of LengTu's phases (the _NPC PengMeng, LeiDang, LionDancer P2, FengXueDaoKe, HuaShan/EMei), MengHua's
+    -- (XuKong) and ChiLian P2's (XianZhe). A copy made by its class stood on the enemy's side on the guest's screen, a helper
+    -- to fight. Asked again like a summon's mark: the game puts it on a moment after the spawn.
+    net.allyOf = {}
+    function net.isAlly(actor, name)
+        local addr = actor:GetAddress()
+        local rec = net.allyOf[addr]
+        local now = os.clock()
+        if rec == nil or rec.name ~= name or (not rec.yes and now - rec.at >= 1 and now - rec.first < 15) then
+            local yes = game.hasEffect ~= nil and game.hasEffect(actor, "GE_SummonFactionOverride") == true
+            rec = { name = name, yes = yes, at = now, first = (rec and rec.name == name and rec.first) or now }
+            net.allyOf[addr] = rec
+        end
+        return rec.yes
+    end
+    -- (1.9.13) The figures a summon puts down only to mark spots (QiShu's BP_Monster_QiShu_SnapPoint_01 and SummonPoint_01,
+    -- in GA_SummonPassive_QiShu_Bing): never copied, a summon's or not. Copied through the summon's way, an unseen figure
+    -- counted as an enemy by the guest.
+    function net.markerClass(cls)
+        return type(cls) == "string" and (cls:find("SnapPoint", 1, true) or cls:find("SummonPoint", 1, true)
+            or cls:find("ForSeq", 1, true) or cls:find("ForTeach", 1, true) or cls:find("SummonBase", 1, true)) ~= nil
+    end
+
+    -- (1.9.15) A boss's Stand summoned again (GA_YuBi_Stand_SummonPassive: BP_Monster_YuBi_Stand, and ZuoShang P2's,
+    -- MBossVariants', TieGui's, Yuu's, QiShu Lei's): copied by its summon mark since 1.9.10, though a Stand was kept out
+    -- before for doubles. One of that class alive here within 30 m already: not copied again.
+    function net.standNear(cls, x, y, z)
+        for _, a in pairs(enemyByName) do
+            if valid(a) and not (game.isDead and game.isDead(a)) and enemyClass(a) == cls then
+                local ok, l = pcall(function() return a:K2_GetActorLocation() end)
+                if ok and l and gap3d(l, { X = x, Y = y, Z = z }) <= 3000 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
     handlers.DYN = function(rest, from)
         if isHost() then
             return
         end
-        local name, cpath, sx, sy, sz, syaw = (rest or ""):match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)$")
+        local name, cpath, sx, sy, sz, syaw, kindS = (rest or ""):match("^(%S+) (%S+) (%S+) (%S+) (%S+) (%S+)%s*(%S*)$")
         local x, y, z, yaw = num(sx), num(sy), num(sz), num(syaw)
         if not (name and cpath and x and y and z and yaw and game.spawnByClass) then
             return
+        end
+        -- (1.9.13) An ally already copied here (told S before the game had put it on the players' side): on that side now.
+        if kindS == "A" and valid(enemyByName[name]) and game.allySide and not game.allyCopies[enemyByName[name]:GetAddress()] then
+            game.allySide(enemyByName[name])
+            log("Copy of " .. name .. " is on your side, as the host's is (a summon the game made an ally).")
         end
         if enemyByName[name] ~= nil or net.hostKilled[name] or net.dynTried[name] or net.dynPending[name] then
             return
@@ -4023,11 +4481,21 @@ return function(api)
             return
         end
         local cls = cpath:match("%.([^%.]+)$") or ""
-        if not net.dynClassOK(cls) then
+        local summonKind = kindS == "S" or kindS == "A"
+        if net.markerClass(cls) or not (net.dynClassOK(cls) or (summonKind and cls:find("^BP_Monster_") ~= nil)) then
+            return
+        end
+        if summonKind and cls:find("_Stand_C$") and net.standNear(cls, x, y, z) then
+            net.dynTried[name] = os.clock()
+            log("Not copied: " .. name .. " (" .. cls .. "), a Stand of that kind is here already.")
             return
         end
         local delay = cls:find("StuntDouble", 1, true) and 1.0 or (cls:find("Summon", 1, true) and 2.2 or 1.2)
-        net.dynPending[name] = { cpath = cpath, class = cls, x = x, y = y, z = z, yaw = yaw, at = os.clock() + delay }
+        if summonKind then
+            delay = 0.6         -- (1.9.8: a boss's summons die fast; one of six was dead before its copy came, 11-26)
+        end
+        net.dynPending[name] = { cpath = cpath, class = cls, x = x, y = y, z = z, yaw = yaw, at = os.clock() + delay,
+            ally = kindS == "A" }
     end
 
     -- Enemy shield-break sync (generic across all shielded mobs)
@@ -4160,11 +4628,13 @@ return function(api)
         local actor = enemyByName[name]
         if on == "1" then
             if net.ownExec[name] then
-                -- (Both pressed E within the ping: the host's finisher wins, the guest's yields.)
+                -- (Both pressed E within the ping: the host's finisher wins, the guest's yields: stopped here at once,
+                -- execLock's next look, before its blow lands.)
                 if isHost() then
                     return
                 end
                 net.ownExec[name] = nil
+                net.exLockNextAt = 0
             end
             if valid(actor) and game.isDead and game.isDead(actor) then
                 return
@@ -4242,6 +4712,8 @@ return function(api)
         net.struck = {}
         net.hostBosses = {}
         net.hitHere = {}
+        net.breakWatch = {}
+        net.guardBlowAt = {}
         net.fightOf = {}
         net.notOnHost = {}
         net.bossAsk = {}
@@ -4283,6 +4755,28 @@ return function(api)
         restEvent(kind)
         if kind == "death" and net.role == "client" then
             log("You died and respawned: your world refreshed, the host's goes on. Enemies the host already killed stay dead.")
+            -- (1.9.2) Both down in one fight, each back at their own bell, 205 m apart (11-26): taken to the host a few
+            -- seconds after getting up, when TP > PARTNER is on and the host is up, far, on this map.
+            -- (1.9.35) Only after a real death (down now, or up again from one within 30 s: watchOwnDeath's net.deadSince,
+            -- net.upAt). A bell's fast travel runs the same respawn step ("Respawn Refresh Monster"), so each trip away was
+            -- taken for a death and the player sent straight back: 6 times on 11-29 (01:11, 01:17, 01:18, 03:05, 03:08,
+            -- 03:09), never after a real one.
+            local reallyDied = net.deadSince ~= nil or (net.upAt ~= nil and os.clock() - net.upAt < 30)
+            if not reallyDied then
+                log("A bell's trip (the game's respawn step, no death): left where you went, not taken to the host.")
+            end
+            if reallyDied and game.after and api.partner and api.partner.teleport then
+                game.after(4.0, function()
+                    local t = net.target
+                    local l = net.localLoc
+                    if t and l and t.Map == net.localMap and not net.ghostHidden and not net.partnerGone
+                        and math.sqrt((l.X - t.X) ^ 2 + (l.Y - t.Y) ^ 2) > 6000 and api.coop and api.coop.joinPartner then
+                        local why = api.coop.joinPartner(api.coop.nearestPartner())
+                        log(why and ("Back up far from the host: not taken there (" .. tostring(why) .. ").")
+                            or "Back up far from the host: taken there.")
+                    end
+                end)
+            end
             if net.clearDynSpawned then net.clearDynSpawned(true); if game.after then game.after(1.2, function() if net.clearDynSpawned and next(net.partnerBosses) == nil then net.clearDynSpawned(true) end end) end end
             handover.live = {}      -- (every enemy here is a new one: none is this game's own to run yet, handover.byHere)
             local again = 0
@@ -4373,6 +4867,19 @@ return function(api)
         end
         net.killsFrom = link.now() + net.LINES_AFTER_S      -- (net.lateKill)
         net.worldNew(nil)
+        -- (1.9.6) A respawn the game didn't hold, the partner still in its fight (bossfix.lua's respawnUnheld): their world
+        -- isn't refreshed under them. Told once that fight is over (bossfix.lua's tellHeldR). Refreshed at once, the boss
+        -- was remade there and its summons came round the guest, who died in 40 s (11-26 21:06).
+        -- (1.9.32: till the death's refresh comes, 30 s at most, not 5: in GuHe's domain (QiShu_Du, 11-28
+        -- 23:22 and 23:24) the host was up 5 s after dying and the refresh came 8 s after that both times, the R went, and
+        -- the guest's world was refreshed under them mid-fight, its summons gone and its bodies new.)
+        if kind == "death" and isHost() and not net.party and net.holdDeathRAt and os.clock() - net.holdDeathRAt < 30
+            and net.partnerFighting then
+            net.holdDeathRAt = nil
+            net.heldDeathR = true
+            log("Your partner's fight goes on: their world is left as it is until it's over.")
+            return
+        end
         sendEvent("R", kind)
     end
 
@@ -4687,7 +5194,10 @@ return function(api)
         end
         -- (Not a bell's rest that came with this player's respawn: told as a sit, it put the host's boss back at full health
         -- (handlers.SIT). The review of the report "After my teammate died, he instantly respawned" on 1.6.6.)
-        if net.deadSince ~= nil or os.clock() - (net.upAt or -1e9) < 3 then
+        -- (1.9.32: 20 s with the partner still in a fight: in GuHe's domain the host's respawn came unheld, and his sit at
+        -- the bell 11 s on was told, resting the guest and the boss in the guest's fight.)
+        local quiet = net.partnerFighting and 20 or 3
+        if net.deadSince ~= nil or os.clock() - (net.upAt or -1e9) < quiet then
             log("A bell's rest came with this player's respawn: not told as a sit.")
             return
         end
@@ -5269,6 +5779,9 @@ return function(api)
                                 end
                                 reach.near[addr] = { actor = actor, loc = { X = sx, Y = sy, Z = sz }, addr = addr }
                                 net.dynSpawned[name] = { actor = actor, addr = addr, fname = fname, seenAt = now }
+                                if q.ally and game.allySide then
+                                    game.allySide(actor)        -- (1.9.13: the host's is a helper: so is this copy)
+                                end
                                 end
                             end
                         end
@@ -5738,7 +6251,7 @@ return function(api)
                 if net.isExecName(pn) then
                     local bestD = 450
                     for name, actor in pairs(enemyByName) do
-                        if valid(actor) and not (game.isDead and game.isDead(actor)) and not net.partnerExec[name] then
+                        if valid(actor) and not (game.isDead and game.isDead(actor)) then
                             local okL, el = pcall(function() return actor:K2_GetActorLocation() end)
                             if okL and el then
                                 local d = gap3d(pl, el)
@@ -5747,6 +6260,24 @@ return function(api)
                                 end
                             end
                         end
+                    end
+                    -- (1.8.2) The partner's finisher on it came first: this player's own is stopped before its blow lands.
+                    -- Both pressed E at a boss's broken shield, and each finisher took half its health: two of them, the
+                    -- boss all but dead. One finisher an opening, whoever pressed first (the host, within the ping).
+                    -- (1.9.10) Not a boss's summons: each player's own finisher on one is how the game gives them its
+                    -- reward, LionDancer's HouHouHou mask (GA_Hun_BEx_HouHouHou_01). Stopped here, only the host ever
+                    -- had a mask and the guest stood in the fire (11-26 22:37). net.execShareOK.
+                    if playerExecTarget and net.partnerExec[playerExecTarget] and not net.ownExec[playerExecTarget]
+                        and not (net.execShareOK and net.execShareOK(playerExecTarget)) then
+                        pcall(function() pai:Montage_Stop(0.15, pm) end)
+                        net.execYielded = (net.execYielded or 0) + 1
+                        if net.execYielded <= 5 then
+                            log("Your partner's finisher on " .. playerExecTarget .. " came first: yours stopped.")
+                        end
+                        if api.status and api.status.notify then
+                            pcall(api.status.notify, "finisher", "your partner is already finishing it.")
+                        end
+                        playerExecTarget = nil
                     end
                 end
             end
@@ -5760,10 +6291,12 @@ return function(api)
                     local st = game.hitStateOf(actor)
                     if isBoss and st and st ~= "None" and now - (net.parrySharedAt[name] or 0) > 1.5 then
                         local sl = st:lower()
-                        -- (Not "guard", "weak", "stagger" or any "break": a boss merely guarding was sent
-                        -- as a parry and frozen in the partner's world.)
+                        -- (Not "guard", "weak" or "stagger": a boss merely guarding was sent as a parry and frozen in the
+                        -- partner's world. Its posture break, the exact State.Break, is: left out, the bar broke on one
+                        -- screen and the boss stood unbroken on the other, no opening to strike.)
                         if sl:find("parried", 1, true) or sl:find("beparry", 1, true) or sl:find("deflected", 1, true)
-                            or sl:find("poisebreak", 1, true) or sl:find("posturebreak", 1, true) then
+                            or sl:find("poisebreak", 1, true) or sl:find("posturebreak", 1, true)
+                            or st:find("State.Break", 1, true) then
                             net.parrySharedAt[name] = now
                             sendEvent("PARRY", name, st)
                         end
@@ -5812,6 +6345,25 @@ return function(api)
     -- second the game that runs an enemy near its player looks at them; one gone is told, and the other game takes the
     -- same one off its copy. net.MIRROR_EFFECTS_ON = false turns it off.)
     net.MIRROR_EFFECTS_ON, net.geSeen, net.geLookAt = true, {}, 0
+    -- (1.9.17) Near either player, not only this one: an enemy the partner fought 40 m from this player had its shields,
+    -- its finisher window (the E prompt) and its power-ups never told. And each one's coming and going said at most once a
+    -- minute in the log: with the finisher windows, buffs and statuses told, a line each time filled it.
+    function net.nearPartner(at, cm)
+        for _, p in ipairs(partners()) do
+            if p.target and p.target.X and gap3d(p.target, at) <= cm then
+                return true
+            end
+        end
+        return false
+    end
+    net.geLogAt = {}
+    function net.geLog(ge, text)
+        local now = os.clock()
+        if now - (net.geLogAt[ge] or -1e9) >= 60 then
+            net.geLogAt[ge] = now
+            log(text)
+        end
+    end
     frameTicks.geMirror = function()
         if not (net.enabled and net.MIRROR_EFFECTS_ON ~= false and game.mirrorEffectsOf and linked()) then
             return
@@ -5833,18 +6385,55 @@ return function(api)
             local runsHere = (host and not net.guestRuns[name]) or (not host and net.mine[name])
             if runsHere and valid(actor) and not (game.isDead and game.isDead(actor)) then
                 local okL, at = pcall(function() return actor:K2_GetActorLocation() end)
-                if okL and at and gap3d(origin, at) <= 4000 then
+                if okL and at and (gap3d(origin, at) <= 4000 or net.nearPartner(at, 4000)) then
                     looked = looked + 1
+                    -- (1.9.29) A boss by a player: looked at again in 0.15 s, not 0.5. YouLong's quick dive and rise was
+                    -- over between two looks: never told, lockable and hittable under water on the other screen (11-28).
+                    if game.isBoss and game.isBoss(actor) then
+                        net.geLookAt = math.min(net.geLookAt, now + 0.15)
+                    end
                     local nowSet, before = game.mirrorEffectsOf(actor), net.geSeen[name]
                     if before then
                         for ge in pairs(before) do
                             if not nowSet[ge] then
                                 sendEvent("GEOFF", name, ge)
-                                log("Shield/protection " .. ge .. " left " .. name .. ": told the other player.")
+                                net.geLog(ge, "Shield/protection " .. ge .. " left " .. name .. ": told the other player.")
                             end
                         end
                     end
+                    -- (1.8: and one come on, the first look's too: the other game puts it on its copy if it hasn't it.)
+                    for ge in pairs(nowSet) do
+                        if not (before and before[ge]) then
+                            sendEvent("GEON", name, ge)
+                            net.geLog(ge, "Shield/power-up " .. ge .. " came on " .. name .. ": told the other player.")
+                        end
+                    end
                     net.geSeen[name] = nowSet
+                end
+            elseif valid(actor) and game.MIRROR_BOTH and not (game.isDead and game.isDead(actor)) then
+                -- (1.8.3) A copy here: one of game.MIRROR_BOTH gone from it in its own stagger is told to the game that runs it.
+                local okL, at = pcall(function() return actor:K2_GetActorLocation() end)
+                if okL and at and gap3d(origin, at) <= 4000 then
+                    looked = looked + 1
+                    local nowSet, both = game.mirrorEffectsOf(actor), {}
+                    for ge in pairs(nowSet) do
+                        if game.MIRROR_BOTH[ge] then
+                            both[ge] = true
+                        end
+                    end
+                    local before = net.geSeenCopy and net.geSeenCopy[name]
+                    if before then
+                        local st = game.hitStateOf and game.hitStateOf(actor)
+                        local staggered = st ~= nil and st:find("State.Break", 1, true) ~= nil
+                        for ge in pairs(before) do
+                            if not both[ge] and staggered then
+                                sendEvent("GEOFF", name, ge)
+                                log(ge .. " left " .. name .. " in its stagger here: told the game that runs it.")
+                            end
+                        end
+                    end
+                    net.geSeenCopy = net.geSeenCopy or {}
+                    net.geSeenCopy[name] = both
                 end
             end
         end
@@ -5858,8 +6447,24 @@ return function(api)
         if valid(actor) and not (game.isDead and game.isDead(actor)) then
             local n = game.removeEffectNamed(actor, ge)
             if n > 0 then
-                log("The other player's " .. name .. " lost " .. ge .. ": taken off here too.")
+                net.geLog("off " .. ge, "The other player's " .. name .. " lost " .. ge .. ": taken off here too.")
             end
+        end
+    end
+
+    handlers.GEON = function(rest, from)
+        local name, ge = (rest or ""):match("^(%S+) (%S+)$")
+        if not (name and ge and game.addEffectNamed) then
+            return
+        end
+        local actor = enemyByName[name]
+        -- (1.9.29) Not on one this game runs: a word sent just before it changed hands, come after, put the other game's
+        -- effect on the real one for good.
+        if (isHost() and not net.guestRuns[name]) or (not isHost() and net.mine[name]) then
+            return
+        end
+        if valid(actor) and not (game.isDead and game.isDead(actor)) and game.addEffectNamed(actor, ge) then
+            net.geLog("on " .. ge, "The other player's " .. name .. " gained " .. ge .. ": put on here too.")
         end
     end
 
@@ -5911,7 +6516,12 @@ return function(api)
         local okM, mode = pcall(function() return pawn.CharacterMovement.MovementMode end)
         slow.cine = cine
         if cine ~= net.lastCine or mode ~= net.lastMode then
-            log("Sending: sequence " .. cine .. ", movement mode " .. tostring(mode) .. ".")
+            -- (1.9.8: a change of movement alone said at most every 10 s: on LionDancer's poles it changed three times a
+            -- second, 150 lines a minute in the host's log.)
+            if cine ~= net.lastCine or os.clock() - (net.modeSaidAt or -1e9) >= 10 then
+                net.modeSaidAt = os.clock()
+                log("Sending: sequence " .. cine .. ", movement mode " .. tostring(mode) .. ".")
+            end
             net.lastCine, net.lastMode = cine, mode
         end
         -- (The player's moves as abilities, for PvP, are read every frame in arena.lua's frameMoves, in a match and in PvPvE:
@@ -5984,12 +6594,18 @@ return function(api)
                 game.hookFlowers(net.reportFlower)
             end
             game.watchChests(pawn, reportChest, isHost() and offerChest or nil)
-            if game.watchStones then
-                game.watchStones(pawn, function(name, at, rot)
-                    log("Kicked " .. name .. " away: telling the other player where it lies.")
-                    sendEvent("KS", name, string.format("%.1f %.1f %.1f %.2f %.2f %.2f", at.X, at.Y, at.Z, rot.Pitch, rot.Yaw, rot.Roll))
-                end)
+            -- (1.9.18: the stones on a look of their own, half a round later: chests and stones searched in one look made
+            -- the mod's longest steps, 30-86 ms, a hitch on screen, the play log of 11-27.)
+            slow.stonesAt = slow.stonesAt or 0
+            if now >= slow.stonesAt then
+                slow.stonesAt = now + PICKUP_S / 2
             end
+        elseif game.watchStones and now >= (slow.stonesAt or 0) and slow.stonesAt ~= nil then
+            slow.stonesAt = now + PICKUP_S
+            game.watchStones(pawn, function(name, at, rot)
+                log("Kicked " .. name .. " away: telling the other player where it lies.")
+                sendEvent("KS", name, string.format("%.1f %.1f %.1f %.2f %.2f %.2f", at.X, at.Y, at.Z, rot.Pitch, rot.Yaw, rot.Roll))
+            end)
         elseif game.watchFlowers and next(game.flowers.owed) ~= nil and (now >= (slow.flowersAt or 0) or net.flowersSoon) then
             -- (A Memory Flower another player picked: our copy gone once its petal is here, or as it loads. pbz.lua.)
             if game.watchFlowers(pawn) ~= false then
@@ -6171,6 +6787,8 @@ return function(api)
         net.guestKilled = {}
         net.hostBosses = {}
         net.hitHere = {}
+        net.breakWatch = {}
+        net.guardBlowAt = {}
         net.fightOf = {}
         net.notOnHost = {}
         net.bossAsk = {}
@@ -6718,7 +7336,13 @@ return function(api)
         -- comes as they die.)
         local t = p.target
         local fell = t ~= nil and t.MaxHp ~= nil and t.MaxHp > 0 and t.Hp ~= nil and t.Hp <= 0
-        if (was or theirs) and on ~= "1" and not down and not (fell and net.fightingHere(localPawn())) then
+        -- (1.9.32) Or down within FELL_KEEP_S and up again already: a respawn their game didn't hold (GuHe's domain, 11-28
+        -- 23:22: up 5 s after dying, their F 0 then ended the fight this player was still in, walls open).
+        local died = p.downSeenAt ~= nil and os.clock() - p.downSeenAt < (net.FELL_KEEP_S or 20)
+        if died and not fell and (was or theirs) and on ~= "1" and not down and net.fightingHere(localPawn()) then
+            log("Your partner's fight ended with their death and quick respawn: yours goes on here.")
+        end
+        if (was or theirs) and on ~= "1" and not down and not ((fell or died) and net.fightingHere(localPawn())) then
             if from == nil and isClient() then
                 -- (The host's fights are all over: none comes back at this player's death. Only those the host told of:
                 -- this player's own, announced to the host, stay theirs, and its kill still runs the boss's real death.)
@@ -7290,6 +7914,11 @@ return function(api)
                 net.finisherSaid(os.clock(), true)
             end
             if net.holdLooking then
+                -- (1.9.5) Up with the hold still wanted: the game's own respawn didn't wait (a scene's boss, ChangHong,
+                -- 11-26: back after 5 s, the boss whole again for the guest still in its fight). bossfix.lua.
+                if net.holdWanted and game.respawnUnheld then
+                    game.respawnUnheld()
+                end
                 net.holdLooking, net.holdWanted, net.respawnHeld = false, false, false
                 if game.setDownBody then game.setDownBody(pawn, false) end
                 game.holdRespawn(nil, false)

@@ -741,8 +741,16 @@ return function(api)
                 line("PLAY a boss fight begins: " .. tostring(name) .. ", " .. (healthOf(name) or "not in the world") .. ".")
             end
         end
+        -- (1.9.5) Over once it's been off the list GONE_S, or the player is down: the list is made anew each second and
+        -- came back empty for a moment at the start of nearly every fight ("over (1.0 s), the boss alive, full health").
+        was.gone = was.gone or {}
         for name, since in pairs(was.bosses) do
-            if not names[name] then
+            if names[name] then
+                was.gone[name] = nil
+            elseif not down and now - (was.gone[name] or now) < (play.BOSS_GONE_S or 5) then
+                was.gone[name] = was.gone[name] or now
+            else
+                was.gone[name] = nil
                 was.bosses[name] = nil
                 line(string.format("PLAY the boss fight with %s is over (%.1f s): the boss %s.", tostring(name), now - since,
                     healthOf(name) or "gone from the world"))

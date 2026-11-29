@@ -211,11 +211,15 @@ return function(api)
     -- session, and that move never showed on the partner's figure again. Only what isn't a montage is refused for good.)
     local LOAD_AGAIN_S = 30
     local failedAt = {}
+    local remember              -- (1.8: below, the moves a partner's figure needed loaded)
     local function montage(path)
         if cache[path] == false or os.clock() - (failedAt[path] or -1e9) < LOAD_AGAIN_S then
             return nil
         end
         local m = StaticFindObject(path)
+        if not valid(m) and type(LoadAsset) == "function" and remember then
+            remember(path)
+        end
         if not valid(m) and type(LoadAsset) == "function" then
             -- Moves of a weapon the local player doesn't carry aren't in memory yet.
             if not countLoad() then
@@ -244,6 +248,118 @@ return function(api)
     end
 
     moves.montage = montage
+
+    -- (1.8) Moves loaded early. A partner's move first seen mid-fight was loaded there and then, and the game stood still
+    -- for it (982 ms and 500 ms on the host, 11-23). Each move this game had to load for a partner or an enemy copy is kept in
+    -- known_moves.txt beside the ini; the next time co-op is on, they're loaded one at a time while this player is out of
+    -- a fight, so the stop comes then, if at all, and not in the middle of one.
+    local KNOWN_FILE, KNOWN_MAX, PRELOAD_EVERY_S, SAVE_EVERY_S = "known_moves.txt", 4000, 0.3, 60
+    local known, knownCount, knownDirty, preloadQueue, preloadAt, savedAt = {}, 0, false, {}, 0, os.clock()
+    remember = function(path)
+        if not known[path] and knownCount < KNOWN_MAX and allowedPath(path) then
+            known[path], knownCount, knownDirty = true, knownCount + 1, true
+        end
+    end
+    pcall(function()
+        local f = io.open(api.modDir() .. KNOWN_FILE, "r")
+        if not f then
+            return
+        end
+        for line in f:lines() do
+            local path = line:gsub("%s+$", "")
+            if knownCount < KNOWN_MAX and not known[path] and path:match(PATH) and allowedPath(path) then
+                known[path], knownCount = true, knownCount + 1
+                preloadQueue[#preloadQueue + 1] = path
+            end
+        end
+        f:close()
+    end)
+    local function saveKnown()
+        knownDirty = false
+        pcall(function()
+            local list = {}
+            for path in pairs(known) do
+                list[#list + 1] = path
+            end
+            table.sort(list)
+            local f = io.open(api.modDir() .. KNOWN_FILE, "w")
+            if f then
+                f:write(table.concat(list, "\n"), "\n")
+                f:close()
+            end
+        end)
+    end
+    moves.preloaded = 0
+    if api.coop and api.coop.extraTicks then
+        api.coop.extraTicks.movePreload = function()
+            local now = os.clock()
+            if knownDirty and now - savedAt >= SAVE_EVERY_S then
+                savedAt = now
+                saveKnown()
+            end
+            if #preloadQueue == 0 or now < preloadAt then
+                return
+            end
+            preloadAt = now + PRELOAD_EVERY_S
+            local _, pawn = api.getPlayer1()
+            if not valid(pawn) or (api.game.inCombat and api.game.inCombat(pawn))
+                or (api.game.bossFightActive and api.game.bossFightActive()) then
+                return
+            end
+            local path = table.remove(preloadQueue)
+            if not valid(StaticFindObject(path)) and montage(path) then
+                moves.preloaded = moves.preloaded + 1
+                if #preloadQueue == 0 then
+                    log("Moves loaded early for this session: " .. moves.preloaded .. ".")
+                end
+            end
+        end
+    end
+
+    -- (1.8) A move the game made on the spot (/Engine/Transient.AnimMontage_N, a dynamic montage): no path to send, so an
+    -- enemy's went out as nothing and its copy stood still through it. Its first slot and the animation in it instead, for
+    -- the other game to play the same way: moves.sequence and puppets.lua's A.
+    function moves.sequenceOf(m)
+        local slot, path
+        pcall(function()
+            local track = m.SlotAnimTracks[1]
+            local ref = track.AnimTrack.AnimSegments[1].AnimReference
+            if valid(ref) then
+                slot = track.SlotName:ToString()
+                path = pathOf(ref)
+            end
+        end)
+        if slot and path and slot:match("^[%w_]+$") and slot ~= "None" and path:match(PATH) then
+            return slot, path
+        end
+        return nil
+    end
+    local seqCache = {}             -- animation path -> its address once checked, or false when it isn't one
+    function moves.sequence(path)
+        if seqCache[path] == false or os.clock() - (failedAt[path] or -1e9) < LOAD_AGAIN_S then
+            return nil
+        end
+        local a = StaticFindObject(path)
+        if not valid(a) and type(LoadAsset) == "function" then
+            if not countLoad() then
+                return nil
+            end
+            pcall(LoadAsset, path)
+            a = StaticFindObject(path)
+        end
+        if valid(a) and (seqCache[path] == a:GetAddress() or (pcall(function()
+            assert(a:IsA(StaticFindObject("/Script/Engine.AnimSequenceBase")))
+        end))) then
+            seqCache[path] = a:GetAddress()
+            return a
+        end
+        if valid(a) then
+            seqCache[path] = false
+        else
+            failedAt[path] = os.clock()
+        end
+        return nil
+    end
     moves.countLoad = countLoad
 
     -- A move heard while their figure can't play it (none yet, hidden, its animation not up, the montage not to be had):
@@ -305,6 +421,16 @@ return function(api)
                 moves.hold(p, path, start, pos)
             end
             return
+        end
+        -- (1.9) Their figure already in this very move, by its real swing (realhits.lua) or a word before: not started
+        -- over. Started over, the swing's ability lost its animation and ended, its blade with it.
+        if not net.pvp then
+            local cur = ai:GetCurrentActiveMontage()
+            if valid(cur) and cur:GetAddress() == m:GetAddress() and p.ghostMoveAt
+                and math.abs((ai:Montage_GetPosition(cur) or 0) - start) < 0.35 then
+                p.ghostMontage, p.ghostPath = m, path
+                return
+            end
         end
         moves.playOn(p, m, ai, path, start, pos)
     end
@@ -743,6 +869,7 @@ return function(api)
     -- weapons given the tick they were loaded did no harm: the wait costs a partner's new weapon 6 s on their figure,
     -- each time this PC loads it: again once the game has let it go (a map load, or minutes after the figure put it
     -- down). Not in a match, below.)
+    local rememberGear          -- (1.8.3: below)
     local function weaponConfig(path)
         local cfg = StaticFindObject(path)
         if not valid(cfg) and type(LoadAsset) == "function" and countLoad() then
@@ -751,6 +878,7 @@ return function(api)
             if valid(cfg) then
                 gear.loadedAt = gear.loadedAt or {}
                 gear.loadedAt[path] = os.clock()
+                rememberGear(path)
             end
         end
         if not (valid(cfg) and isWeaponConfig(cfg)) then
@@ -772,6 +900,74 @@ return function(api)
         return cfg, false, first
     end
 
+    -- (1.8.3) A partner's weapons loaded early. One this PC had to load for their figure stood the game still while it
+    -- loaded (957 ms and 990 ms on the host's PC, 11-25, each just after a guest came, and 300-400 ms more as they
+    -- switched weapons). Each one loaded so is kept in known_gear.txt beside the ini; the next time co-op is on they're
+    -- loaded one at a time while this player is out of a fight, so the stop comes then, not in one.
+    local GEAR_FILE, GEAR_MAX, GEAR_PRELOAD_S = "known_gear.txt", 200, 1.5
+    local knownGear, gearCount, gearDirty, gearQueue, gearPreloadAt, gearSavedAt = {}, 0, false, {}, 0, os.clock()
+    rememberGear = function(path)
+        if not knownGear[path] and gearCount < GEAR_MAX and type(path) == "string" and path:match("^/[%w_/%.%-]+$") then
+            knownGear[path], gearCount, gearDirty = true, gearCount + 1, true
+        end
+    end
+    pcall(function()
+        local f = io.open(api.modDir() .. GEAR_FILE, "r")
+        if not f then
+            return
+        end
+        for line in f:lines() do
+            local path = line:gsub("%s+$", "")
+            if gearCount < GEAR_MAX and not knownGear[path] and path:match("^/[%w_/%.%-]+$") then
+                knownGear[path], gearCount = true, gearCount + 1
+                gearQueue[#gearQueue + 1] = path
+            end
+        end
+        f:close()
+    end)
+    moves.gearPreloaded = 0
+    coop.extraTicks.gearPreload = function()
+        local now = os.clock()
+        if gearDirty and now - gearSavedAt >= 60 then
+            gearSavedAt, gearDirty = now, false
+            pcall(function()
+                local list = {}
+                for path in pairs(knownGear) do
+                    list[#list + 1] = path
+                end
+                table.sort(list)
+                local f = io.open(api.modDir() .. GEAR_FILE, "w")
+                if f then
+                    f:write(table.concat(list, "\n"), "\n")
+                    f:close()
+                end
+            end)
+        end
+        if #gearQueue == 0 or now < gearPreloadAt or type(LoadAsset) ~= "function" then
+            return
+        end
+        gearPreloadAt = now + GEAR_PRELOAD_S
+        local _, pawn = api.getPlayer1()
+        if not valid(pawn) or (api.game.inCombat and api.game.inCombat(pawn))
+            or (api.game.bossFightActive and api.game.bossFightActive())
+            or (api.game.inCutscene and api.game.inCutscene())
+            or now < (coop.net.unsettledUntil or 0) or now < (coop.net.quietUntil or 0) then
+            return      -- (and not while the world still loads in after a trip: game.lua's settle)
+        end
+        local path = table.remove(gearQueue)
+        if not valid(StaticFindObject(path)) and countLoad() then
+            pcall(LoadAsset, path)
+            if valid(StaticFindObject(path)) then
+                gear.loadedAt = gear.loadedAt or {}
+                gear.loadedAt[path] = os.clock()
+                moves.gearPreloaded = moves.gearPreloaded + 1
+            end
+        end
+        if #gearQueue == 0 and moves.gearPreloaded > 0 then
+            log("A partner's weapons loaded early for this session: " .. moves.gearPreloaded .. ".")
+        end
+    end
+
     -- A new ghost, on a map that's most often only just there. A weapon's passive skill starts the moment it's given, and with its
     -- classes still loading after the trip it has no code yet: that was a crash on arrival with a Scarlet Wraithblade. So nothing of
     -- the partner's goes on it for a few seconds, and nothing's fired from it.
@@ -786,12 +982,144 @@ return function(api)
         return at and os.clock() - at or nil
     end
 
+    -- (1.9.8) A temporary weapon a fight hands out (Weapon_Hun_Temp_*: LionDancer P2's HouHouHou mask, the dolls' arms, the
+    -- thugs' clubs) goes to the player of the world the kill was in, the host's: the guest's finisher on a summon gave the
+    -- host the mask and the guest nothing, and the pole fight's fire was the guest's death (11-26 22:08). One each now:
+    -- the partner's figure took one this player hasn't got, and this player is given the same; given back what they held
+    -- when the partner's is over, unless the game has taken it already.
+    -- (1.9.10) Off: a weapon put in the hand this way is held, not worn. The mask is the game's reward for a player's own
+    -- finisher on a summon (GA_Hun_BEx_HouHouHou_01), and only that gives its powers ("we held the mask in hand, not
+    -- equipped", 11-26 22:38). Both players' finishers on summons are let through instead (coop.lua's net.execShareOK).
+    moves.TEMP_SHARE = false
+    gear.tempShare = {}
+    local function shareTemp(theirs, now)
+        if not moves.TEMP_SHARE or net.pvp or net.arena then
+            return
+        end
+        local ts = gear.tempShare
+        local path = theirs.partnerPath
+        local isTemp = path ~= nil and path:find("/Weapon/Temp_", 1, true) ~= nil
+        local _, pawn = api.getPlayer1()
+        if not valid(pawn) or game.isDead(pawn) then
+            return
+        end
+        local cwc = pawn["Character Weapons Component"]
+        if not valid(cwc) then
+            return
+        end
+        local okM, mine = pcall(heldConfig, cwc)
+        mine = okM and mine or nil
+        local mineTemp = mine ~= nil and mine:find("/Weapon/Temp_", 1, true) ~= nil
+        if isTemp and not mineTemp and ts.given ~= path and now >= (ts.tryAt or 0) then
+            ts.tryAt = now + 3
+            local cfg = weaponConfig(path)
+            if cfg then
+                local before = mine
+                local ok = pcall(function()
+                    cwc:SetSlotWeapon(mainSlot(), math.max(cwc:GetCurrentWeaponIndex(mainSlot(), false) or 0, 0), cfg)
+                end)
+                if ok then
+                    ts.given, ts.before = path, before
+                    log("Your partner got " .. path:match("([^.]+)$") .. ": you have it too (the game gives it to the player "
+                        .. "of the world the kill was in).")
+                    if api.status then
+                        api.status.notify("temp", "your partner got a fight's weapon: you have it too.")
+                    end
+                end
+            end
+        elseif not isTemp and ts.given then
+            if mine == ts.given and ts.before then
+                local cfg = weaponConfig(ts.before)
+                if cfg then
+                    pcall(function()
+                        cwc:SetSlotWeapon(mainSlot(), math.max(cwc:GetCurrentWeaponIndex(mainSlot(), false) or 0, 0), cfg)
+                    end)
+                    log("Your partner's " .. ts.given:match("([^.]+)$") .. " is over: yours too, back to "
+                        .. ts.before:match("([^.]+)$") .. ".")
+                end
+            end
+            ts.given, ts.before = nil, nil
+        end
+    end
+
+    -- (1.9.12) The weapon in a player's hand, by its config's path (bossfix.lua's look at a fight's weapons).
+    function moves.heldPath(pawn)
+        local cwc = valid(pawn) and pawn["Character Weapons Component"] or nil
+        if not valid(cwc) then
+            return nil
+        end
+        local ok, p = pcall(heldConfig, cwc)
+        return ok and p or nil
+    end
+
+    -- (1.9.9) A fight's weapon given to this player (bossfix.lua: a LionDancer summon killed by them, either world). True
+    -- if it's in their hand now. Taken back by moves.endTemp, to what they held, if it's still the one given.
+    function moves.giveTemp(path, why)
+        if not moves.TEMP_SHARE or net.pvp or net.arena then
+            return false
+        end
+        local _, pawn = api.getPlayer1()
+        if not valid(pawn) or game.isDead(pawn) then
+            return false
+        end
+        local cwc = pawn["Character Weapons Component"]
+        if not valid(cwc) then
+            return false
+        end
+        local okM, mine = pcall(heldConfig, cwc)
+        mine = okM and mine or nil
+        if mine and mine:find("/Weapon/Temp_", 1, true) then
+            return true         -- (one in hand already: the game's own, or one given)
+        end
+        local cfg = weaponConfig(path)
+        if not cfg then
+            return false
+        end
+        local ok = pcall(function()
+            cwc:SetSlotWeapon(mainSlot(), math.max(cwc:GetCurrentWeaponIndex(mainSlot(), false) or 0, 0), cfg)
+        end)
+        if ok then
+            gear.tempSelf = { path = path, before = gear.tempSelf and gear.tempSelf.before or mine }
+            log("You get " .. path:match("([^.]+)$") .. (why and (": " .. why) or "") .. ".")
+            if api.status then
+                api.status.notify("temp", "you have the fight's weapon.")
+            end
+        end
+        return ok
+    end
+    function moves.endTemp(why)
+        local t = gear.tempSelf
+        gear.tempSelf = nil
+        if not t then
+            return
+        end
+        local _, pawn = api.getPlayer1()
+        local cwc = valid(pawn) and pawn["Character Weapons Component"] or nil
+        if not valid(cwc) then
+            return
+        end
+        local okM, mine = pcall(heldConfig, cwc)
+        if okM and mine == t.path and t.before then
+            local cfg = weaponConfig(t.before)
+            if cfg then
+                pcall(function()
+                    cwc:SetSlotWeapon(mainSlot(), math.max(cwc:GetCurrentWeaponIndex(mainSlot(), false) or 0, 0), cfg)
+                end)
+                log(t.path:match("([^.]+)$") .. " put away" .. (why and (" (" .. why .. ")") or "") .. ": back to "
+                    .. t.before:match("([^.]+)$") .. ".")
+            end
+        end
+    end
+
     local function dressGhost(p, now)
         local ghost, theirs = p.ghost, gearOf(p)
         if now < theirs.dressAt or not valid(ghost) or p.ghostHidden or not moves.settled(p) then
             return
         end
         theirs.dressAt = now + GEAR_DRESS_S
+        if not net.party then
+            pcall(shareTemp, theirs, now)
+        end
         local cwc = ghost["Character Weapons Component"]
         local slot = mainSlot()
         if theirs.partnerPath then
@@ -987,6 +1315,10 @@ return function(api)
     if replayAbility then
         coop.handlers.M = function(rest, from)
             if moves.partnerSends and not net.pvp then
+                -- (1.9: but a swing of theirs, played for real on their figure here: realhits.lua.)
+                if api.realhits and api.realhits.wants(rest, from) then
+                    return replayAbility(rest, from)
+                end
                 return
             end
             -- In PvP a move of theirs that isn't the guard's: no guard pose of theirs is held or played over it from here on

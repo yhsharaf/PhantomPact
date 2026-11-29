@@ -16,6 +16,7 @@ return function(api)
     local KNOWN_BUILDS = {
         [511072344] = "Steam build 26266538",
         [498913272] = "Steam build 26367565",     -- the 2026-11-04 update
+        [485600760] = "Steam build 26936481",     -- the 2026-11-28 update (UE4SS's signatures still match; co-op tested 11-28)
     }
     pcall(function()
         local f = io.open(modRoot() .. "../../../PBZ.exe", "rb")

@@ -6,7 +6,7 @@
 -- F8  spawn player 2: a second local player + a copy of player 1's character (F8-F11 need PBZCOOP_DEBUG=1)
 -- F9  remove player 2
 
-local VERSION = "1.7.6"
+local VERSION = "1.7.9"
 -- The relay these scripts are written for: native/relay.hpp's PROTOCOL, the two bumped together (openLink asks main.dll's).
 local PROTOCOL = 5
 local TAG = "[PBZCoop] "
@@ -549,6 +549,39 @@ do
     end)
 end
 
+-- (1.8) A fingerprint of the scripts themselves, after the version: "1.8-3fa9c1". Two builds both called 1.8 that differ
+-- (one patched, one not) then read as different versions, and the partner is warned as for any other version. Every
+-- script main.lua loads, and main.lua: their text with the line ends left out (a copy saved on Windows is the same).
+local function fingerprint()
+    local names = { "main.lua" }
+    local f = io.open(SCRIPT_DIR .. "main.lua", "rb")
+    local own = f and f:read("a") or ""
+    if f then
+        f:close()
+    end
+    for name in own:gmatch('dofile%(SCRIPT_DIR %.%. "([%w_]+%.lua)"%)') do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local h = 2166136261
+    for i, name in ipairs(names) do
+        if names[i - 1] ~= name then
+            local fh = io.open(SCRIPT_DIR .. name, "rb")
+            local text = fh and fh:read("a") or ""
+            if fh then
+                fh:close()
+            end
+            text = text:gsub("\r", "") .. "\0\0\0\0"
+            for j = 1, #text - 3, 4 do
+                h = ((h ~ string.unpack("<I4", text, j)) * 16777619) & 0xffffffff
+            end
+        end
+    end
+    return string.format("%06x", h & 0xffffff)
+end
+local okPrint, print6 = pcall(fingerprint)
+local VERSION_FULL = VERSION .. (okPrint and ("-" .. print6) or "")
+
 local api = {
     trace = TRACE,
     link = openLink(),
@@ -569,7 +602,7 @@ local api = {
     end,
     onGameThread = onGameThread,
     state = state,
-    version = VERSION,
+    version = VERSION_FULL,
     protocol = PROTOCOL,
 }
 -- The play log, before the rest of the mod: this session's own file of every line the mod says and how the game stands
@@ -595,6 +628,12 @@ api.moves = dofile(SCRIPT_DIR .. "moves.lua")(api)
 api.bullets = dofile(SCRIPT_DIR .. "bullets.lua")(api)
 api.puppets = dofile(SCRIPT_DIR .. "puppets.lua")(api)
 api.hitfx = dofile(SCRIPT_DIR .. "hitfx.lua")(api)
+api.shields = dofile(SCRIPT_DIR .. "shields.lua")(api)
+api.heals = dofile(SCRIPT_DIR .. "heals.lua")(api)
+api.realhits = dofile(SCRIPT_DIR .. "realhits.lua")(api)
+api.breakables = dofile(SCRIPT_DIR .. "breakables.lua")(api)
+api.visible = dofile(SCRIPT_DIR .. "visible.lua")(api)
+api.bossfix = dofile(SCRIPT_DIR .. "bossfix.lua")(api)
 api.hud = dofile(SCRIPT_DIR .. "hud.lua")(api)
 api.mapicon = dofile(SCRIPT_DIR .. "mapicon.lua")(api)
 api.revive = dofile(SCRIPT_DIR .. "revive.lua")(api)
@@ -611,6 +650,16 @@ if type(api.storyData) ~= "table" then
 end
 api.story = dofile(SCRIPT_DIR .. "story.lua")(api)
 api.flowsync = dofile(SCRIPT_DIR .. "flowsync.lua")(api)
+api.layers = dofile(SCRIPT_DIR .. "layers.lua")(api)
+api.movemap = dofile(SCRIPT_DIR .. "movemap.lua")
+api.movemapShared = dofile(SCRIPT_DIR .. "movemap_shared.lua")
+api.figurehits = dofile(SCRIPT_DIR .. "figurehits.lua")(api)
+api.boat = dofile(SCRIPT_DIR .. "boat.lua")(api)
+api.effectsync = dofile(SCRIPT_DIR .. "effectsync.lua")(api)
+api.bodies = dofile(SCRIPT_DIR .. "bodies.lua")(api)
+api.stalefx = dofile(SCRIPT_DIR .. "stalefx.lua")(api)
+api.bossbars = dofile(SCRIPT_DIR .. "bossbars.lua")(api)
+api.fightedge = dofile(SCRIPT_DIR .. "fightedge.lua")(api)
 api.units = dofile(SCRIPT_DIR .. "units.lua")(api)
 api.loadout = dofile(SCRIPT_DIR .. "loadout.lua")(api)
 api.localcoop = dofile(SCRIPT_DIR .. "localcoop.lua")(api)
@@ -706,6 +755,8 @@ COMMANDS.tips = api.status.command
 COMMANDS.partner = api.partner.command
 COMMANDS.moves = api.moves.command
 COMMANDS.puppets = api.puppets.command
+COMMANDS.realhits = api.realhits.command
+COMMANDS.breakables = api.breakables.command
 COMMANDS.hud = api.hud.command
 COMMANDS.revive = api.revive.command
 COMMANDS.bullets = api.bullets.command
@@ -796,7 +847,7 @@ LoopInGameThreadWithDelay(500, function()
     return false
 end)
 
-log("Loaded (instance " .. INSTANCE .. ", v" .. VERSION .. ", files in " .. modDir() .. "). F6 PvP" .. (DEV_KEYS and " | F7 nearby | F8 P2 clone | F9 remove P2 | F10 P2 controller only | F11 P2 plain pawn" or "") .. " | cmd.txt enabled")
+log("Loaded (instance " .. INSTANCE .. ", v" .. VERSION_FULL .. ", files in " .. modDir() .. "). F6 PvP" .. (DEV_KEYS and " | F7 nearby | F8 P2 clone | F9 remove P2 | F10 P2 controller only | F11 P2 plain pawn" or "") .. " | cmd.txt enabled")
 
 -- PhantomPact.ini: start the relay and turn co-op on by itself (Role = Host/Guest; Off leaves it to neton).
 local okAuto, errAuto = pcall(function() dofile(SCRIPT_DIR .. "autostart.lua")(api) end)

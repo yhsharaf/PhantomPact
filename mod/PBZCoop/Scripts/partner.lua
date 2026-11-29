@@ -86,7 +86,7 @@ return function(api)
         who.otherMap = otherMap
         local l = net.localLoc
         if l and t.Map ~= nil and t.Map == net.localMap then
-            local d = math.sqrt((l.X - t.X) ^ 2 + (l.Y - t.Y) ^ 2)
+            local d = math.sqrt((l.X - t.X) ^ 2 + (l.Y - t.Y) ^ 2 + ((l.Z or 0) - (t.Z or 0)) ^ 2)     -- (1.9.5: and height: 212 m said for 20 km)
             local far = d > FAR_CM
             if far and not who.far then
                 tip(key, string.format("%s is %d m away.", name, math.floor(d / 100)))
@@ -178,7 +178,7 @@ return function(api)
         -- Far apart in the same area: one tip each time you drift apart.
         local l = net.localLoc
         if l and t.Map ~= nil and t.Map == net.localMap then
-            local d = math.sqrt((l.X - t.X) ^ 2 + (l.Y - t.Y) ^ 2)
+            local d = math.sqrt((l.X - t.X) ^ 2 + (l.Y - t.Y) ^ 2 + ((l.Z or 0) - (t.Z or 0)) ^ 2)     -- (1.9.5: and height: 212 m said for 20 km)
             local far = d > FAR_CM
             if far and not partner.far then
                 tip("far", string.format("your partner is %d m away.", math.floor(d / 100))
