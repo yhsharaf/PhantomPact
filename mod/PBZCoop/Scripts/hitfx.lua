@@ -239,6 +239,16 @@ return function(api)
         end
     end
 
+    -- UE4SS 4.0.0 can fault while converting PostEvent's unused delegate.
+    -- Keep the sound at the actor's position and retain any stronger guard decision.
+    if UE4SS and UE4SS.GetVersion then
+        local major, minor, patch = UE4SS.GetVersion()
+        if major == 4 and minor == 0 and patch == 0 then
+            guard.way.swing = math.max(2, guard.way.swing)
+            guard.way.hit = math.max(2, guard.way.hit)
+        end
+    end
+
     -- What the guard holds back on this PC, for the setting's line in the log: nothing said while nothing is.
     local function guardSays()
         local parts = {}
