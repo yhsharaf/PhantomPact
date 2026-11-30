@@ -9983,9 +9983,10 @@ local function partnerSwingSounds()
         end
         local LEARNED = "Partner swing sounds: Sword learned"
         -- Two players, the host's guard file as a session before left it; the guest takes up the sword.
-        local function after(text, named)
+        local function after(text, named, loaderVersion)
             local t = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, ON, nil, function(pc, i)
                 if i == 1 then
+                    if loaderVersion then pc.env.UE4SS = { GetVersion = loaderVersion } end
                     pc.files[FILE], pc.akNamed = text, named
                 end
             end)
@@ -10021,6 +10022,13 @@ local function partnerSwingSounds()
             "a partner's swing sound, new to the session, has its note as it is posted (" .. tostring(hh.files[FILE]):gsub("\n", " | ") .. ")")
         t:run(2.5)
         check(hh.files[FILE] == nil, "and 2 s on that is out too")
+        allErrors(t)
+
+        t, hh, gg = after(nil, false, function() return 4, 0, 0 end)
+        t:run(2)
+        on, placed = guestSwings(t, hh, gg, A1)
+        check(#on == 0 and #placed == 1 and placed[1].ev == LIGHT_EV and guardOf(hh).way.hit == 2,
+            "UE4SS 4.0.0 plays partner audio positionally from the first swing")
         allErrors(t)
 
         -- The last session ended inside a swing's sound on a figure: at the figure's place from now on.
