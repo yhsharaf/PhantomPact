@@ -279,7 +279,7 @@ Not in PvPvE yet: executions (posture break only staggers). It's for two players
 
 Phantom Pact changes no game files: it's a UE4SS Lua mod with a small DLL of its own, and it runs beside most mods.
 
-- **Keys.** F3, F5, F6 and F7 are Phantom Pact's (F7 marks a moment in the play log), and F in a PvP match. A mod on
+- **Keys.** F3, F5, F6 and F7 are Phantom Pact's (F7 starts the play log, then marks a moment in it), and F in a PvP match. A mod on
   the same key opens with it. Gauntlet of Masters' menu is F5 unless you change "menuKey" in
   `ProjectPBZ\Content\Paks\~mods\BossRush.json` ("F2", say). `OnlinePanel = Off` in `PhantomPact.ini` frees F5; you
   then connect with the ini.
@@ -385,8 +385,10 @@ connection too.
 From both players if you can, right after it happens and before you restart the game or reconnect, since these files
 start over:
 
-- The play log of the session it happened in, `ue4ss\Mods\PBZCoop\logs\playlog-<date>-<time>.txt`, by the date and time
-  in its name (it stays through a restart; after one, the newest file is the new session's: take the one before it)
+- The play log, `ue4ss\Mods\PBZCoop\logs\playlog-<date>-<time>.txt`: press **F7** as it happens (the log records from
+  that press on: see below), show the problem, and send the file with that date and time in its name. For a crash, a
+  freeze or trouble right at the start, set `PlayLog = Always` in `PhantomPact.ini` first and play again, so the whole
+  session is recorded
 - `ue4ss\UE4SS.log`
 - If the game closed by itself: the newest `ue4ss\crash_*.dmp` (UE4SS writes one when the game goes down; it says where)
 - `ue4ss\Mods\PBZCoop\net_status.txt` and `relay_log.txt`, plus `relay_error.txt` if it's there
@@ -396,9 +398,12 @@ start over:
 `net_status.txt` and `relay_log.txt` show your partner's address. Your `Secret` is only in `PhantomPact.ini`: don't post
 that file with the `Secret` in it.
 
-**The play log.** Each time you play, Phantom Pact keeps a text file of that session in `ue4ss\Mods\PBZCoop\logs` (in
-the `PBZCoop` folder itself if there's no `logs` folder): everything the mod said, UE4SS's errors, and every ten seconds
-how the game stood (frames a second, where you were, your health, the link). The last 12 files are kept (`PlayLogKeep` in
-`PhantomPact.ini` sets how many), so the one from the session that went wrong is still there after you restart. When something looks wrong, press **F7**, or press both
-sticks in for a second: "marked in the play log" shows, and that moment is easy to find in the file. It holds no
-address, name or password. `PlayLog = Off` in `PhantomPact.ini` turns it off.
+**The play log.** A text file of a session in `ue4ss\Mods\PBZCoop\logs` (in the `PBZCoop` folder itself if there's no
+`logs` folder): everything the mod said, UE4SS's errors, and every ten seconds how the game stood (frames a second,
+where you were, your health, the link). From 1.7.9 nothing is recorded until you ask for it, so the log costs nothing
+while you play. When something looks wrong, press **F7**, or press both sticks in for a second: "the play log records
+from now" shows. The file begins with the mod's last 200 lines from before the press, and the session is recorded from
+there on. F7 again marks a moment in it ("marked in the play log"), easy to find in the file. `PlayLog = Always` in
+`PhantomPact.ini` records every session from the game's start, as older versions did: use it for a crash, a freeze, or
+trouble you can't press a key before. `PlayLog = Off` turns the log and its key off. The last 12 files are kept
+(`PlayLogKeep` sets how many). It holds no address, name or password.

@@ -113,6 +113,7 @@ return function(scriptDir)
             "这里的玩家安装的模组不完全相同。模组带来的变化只会显示在装了它的电脑上。",
         -- the play log (playlog.lua)
         ["marked in the play log."] = "已在游玩日志中做了标记。",
+        ["the play log records from now. F7 marks a moment in it."] = "游玩日志从现在开始记录。按 F7 可在其中做标记。",
     }
 
     -- Parts of lines, in this order. What's around them stays as it is.

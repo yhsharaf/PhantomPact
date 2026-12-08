@@ -573,10 +573,11 @@ local api = {
     protocol = PROTOCOL,
 }
 -- The play log, before the rest of the mod: this session's own file of every line the mod says and how the game stands
--- (playlog.lua). Never a reason for the mod not to load.
+-- (playlog.lua). Never a reason for the mod not to load. (It records from the player's key, F7: till then it keeps
+-- the mod's last lines, and has no file. play.waiting.)
 do
     local ok, play = pcall(function() return dofile(SCRIPT_DIR .. "playlog.lua")(api) end)
-    if ok and type(play) == "table" and play.on then
+    if ok and type(play) == "table" and (play.on or play.waiting) then
         api.playlog = play
         for _, said in ipairs(playEarly) do
             play.line(said)

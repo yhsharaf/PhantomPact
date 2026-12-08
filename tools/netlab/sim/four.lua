@@ -18646,7 +18646,9 @@ local function thePlayLog()
     for i = 1, 12 do
         old[i] = string.format("playlog-202611%02d-101010.txt", i)
     end
-    local s = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "Secret = four random words here\n", nil, function(pc, i)
+    -- (PlayLog = Always: recorded from the game's start, as every version before 1.7.9 did. What an ini's On does from
+    -- 1.7.9 is further down: 440.)
+    local s = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "Secret = four random words here\nPlayLog = Always\n", nil, function(pc, i)
         if i == 1 then
             -- Twelve sessions kept already, a line in their list that's no file of the log's, and UE4SS.log as it stands.
             for _, name in ipairs(old) do
@@ -18677,7 +18679,7 @@ local function thePlayLog()
         and h.env.PBZ.playlog and h.env.PBZ.playlog.on == true,
         "a session's own file begins with what it is and the version: " .. tostring(name))
     check(has(text, "PhantomPact.ini: ") and has(text, "role=Host") and has(text, "secret=(set)") and has(text, "hostaddress=(set)")
-        and not has(text, "four random words") and not has(text, "10.0.0.1"),
+        and has(text, "playlog=Always") and not has(text, "four random words") and not has(text, "10.0.0.1"),
         "the settings are in it, the Secret and the host's address as set, never what they are")
     -- Every line the mod said is in it (those with an address or a Windows user's folder, without: looked at below).
     local missing, lines = 0, 0
@@ -18895,7 +18897,7 @@ local function thePlayLog()
         "a file that can't be written any more ends the play log quietly: the mod goes on, and says what it says")
     allErrors(s)
     -- A line said before the play log began (main.dll being another version's is said as the mod's link opens).
-    local e = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, nil, nil, function(pc)
+    local e = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLog = Always\n", nil, function(pc)
         pc.dllProtocol = false
     end)
     e:run(3)
@@ -18904,7 +18906,7 @@ local function thePlayLog()
         and (firsts:find("main.dll is another version's (1.7.3 or older", 1, true) or 0) > (firsts:find("STATE: how the game stood", 1, true) or 1e9),
         "a line the mod said before the log began is in it too, after its head")
     -- PlayLogKeep.
-    local few = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLogKeep = 3\n", nil, function(pc)
+    local few = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLog = Always\nPlayLogKeep = 3\n", nil, function(pc)
         for i = 1, 5 do
             pc.files[old[i]] = "an old session\n"
         end
@@ -18917,7 +18919,7 @@ local function thePlayLog()
         "PlayLogKeep = 3: three files are kept, the new one among them")
     -- A session whose files fill one after another, three kept: its own first file (its head, how the trouble began) is
     -- never the one deleted, nor the one just begun. The older sessions' go first, then its own middle ones.
-    local many = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLogKeep = 3\n", nil, function(pc)
+    local many = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLog = Always\nPlayLogKeep = 3\n", nil, function(pc)
         pc.files[old[1]], pc.files[old[2]] = "an old session\n", "an old session\n"
         pc.files["playlog-index.txt"] = old[1] .. "\n" .. old[2] .. "\n"
     end)
@@ -18938,7 +18940,7 @@ local function thePlayLog()
         "a session whose files fill one after another keeps its own first file and the one just begun: older sessions' go first, then its own middle ones")
     allErrors(many)
     -- A file that can't be deleted now (open in a viewer, under a scan) stays on the list, and goes the next time.
-    local held = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLogKeep = 2\n", nil, function(pc)
+    local held = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES, "PlayLog = Always\nPlayLogKeep = 2\n", nil, function(pc)
         pc.files[old[1]], pc.files[old[2]] = "an old session\n", "an old session\n"
         pc.files["playlog-index.txt"] = old[1] .. "\n" .. old[2] .. "\n"
         pc.fileStuck = { [old[1]] = true }
@@ -18953,9 +18955,129 @@ local function thePlayLog()
     check(stayed and k.files[old[1]] == nil and not has(k.files["playlog-index.txt"], old[1]),
         "a file that can't be deleted now stays on the list, and goes as the next file begins")
     allErrors(held)
+    -- 440: from 1.7.9 the log waits for the player's key (the user, 12-09: "stop tracking logs because it makes everyone
+    -- lag unless a person presses a button then the log start recording"). PlayLog = On, which every ini says, an older
+    -- version's too: no file, nothing of the game or of UE4SS.log read, the mod's time not counted, till F7 or both
+    -- sticks pressed in. Then the file, with the mod's last lines from before the key, and the session from there on.
+    local function quiet(pc)
+        for fileName in pairs(pc.files) do
+            if fileName:find("^playlog") then
+                return false
+            end
+        end
+        local waits = pc.env.PBZ.playlog
+        return next(pc.writing) == nil and net(pc).profile == nil and pc.opens["UE4SS.log"] == nil
+            and waits ~= nil and waits.waiting == true and waits.on == false
+    end
+    local function marks(pc)
+        return select(2, logOf(pc):gsub("MARK %d+ =====", ""))
+    end
+    local w = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = On\n", nil, function(pc)
+        pc.files["UE4SS.log"] = "[2026-12-09 12:11:09.9915300] UE4SS - v4.0.0 Beta #0 - Git SHA #0123abcd\n"
+    end)
+    local wh, wg = w.pcs[1], w.pcs[2]
+    w:run(4)
+    Session.moveTo(wh, 0, 0)
+    Session.moveTo(wg, 500, 0)
+    w:run(11)
+    check(quiet(wh) and quiet(wg) and count(wh.logs, "Loaded %(instance 1, v") == 1,
+        "PlayLog = On: till the player's key there's no file, UE4SS.log isn't read, and the mod's time isn't counted")
+    for i = 1, 250 do
+        wh.env.PBZ.log("early line " .. i .. ".")
+    end
+    w:run(5)
+    wh.env.PBZ.log("a late line, at 203.0.113.7")
+    wh.keys["F2"] = true        -- (not F2: as for the mark)
+    w:run(0.5)
+    wh.keys["F2"] = nil
+    w:run(2.5)
+    local stillQuiet = quiet(wh)
+    wh.keys["F7"] = true
+    w:run(0.2)
+    wh.keys["F7"] = nil
+    w:run(0.2)
+    local wtext, wname = logOf(wh)
+    local waited = wh.env.PBZ.playlog
+    local began = wh.env.PBZ.status.lastShown["playlog1"]
+    check(stillQuiet and wname ~= nil and wname ~= os.date("playlog-%Y%m%d-%H%M%S.txt", 1800000000 + 100)
+        and waited.on == true and waited.waiting == false and has(wtext, "Phantom Pact play log, begun ")
+        and has(wtext, "PhantomPact.ini: ") and has(wtext, "playlog=On") and has(wtext, "role=Host")
+        and began and began.text == "the play log records from now. F7 marks a moment in it." and quiet(wg),
+        "F7 begins it (F2 doesn't): a file named by that moment, with its head, and a word on the screen that it records from now; "
+        .. "the partner's PC still keeps none: " .. tostring(wname))
+    local keptN, saidN = wtext:match("The mod's last (%d+) lines before the key %(of (%d+)%), each with its own time:")
+    check(has(wtext, "Nothing was recorded till the player's key (F7, or both sticks pressed in), ")
+        and tonumber(keptN) == 200 and (tonumber(saidN) or 0) > 250 and has(wtext, "  early line 250.\n")
+        and has(wtext, "  early line 100.\n") and not has(wtext, "  early line 40.\n") and not has(wtext, "Loaded (instance 1, v")
+        and (wtext:find("early line 100.", 1, true) or 1e9) < (wtext:find("early line 250.", 1, true) or 0)
+        and (wtext:find("early line 250.", 1, true) or 1e9) < (wtext:find("From here on, as it happens.", 1, true) or 0)
+        and (wtext:find("STATE: how the game stood", 1, true) or 1e9) < (wtext:find("early line 100.", 1, true) or 0),
+        "under its head, the mod's last 200 lines from before the key, in their order: " .. tostring(keptN) .. " of " .. tostring(saidN))
+    local earlyAt = tonumber(wtext:match("\n%d%d:%d%d:%d%d +([%d%.]+)  early line 250%.\n"))
+    local lateAt = tonumber(wtext:match("\n%d%d:%d%d:%d%d +([%d%.]+)  a late line, at "))
+    local markAt = tonumber(wtext:match("\n%d%d:%d%d:%d%d +([%d%.]+)  MARK 1 ====="))
+    check(earlyAt and lateAt and markAt and math.abs(lateAt - earlyAt - 5) < 0.1 and markAt - lateAt > 2.9 and markAt - lateAt < 3.3,
+        string.format("each of them with the time it was said, not the key's: %s, %s, the key at %s", tostring(earlyAt), tostring(lateAt), tostring(markAt)))
+    check(has(wtext, "a late line, at <internet address>") and not has(wtext, "203.0"),
+        "and with no address in them, as any line of the file")
+    check(marks(wh) == 1 and wtext:find("MARK 1 =====[^\n]*\n[^\n]*STATE the frames aren't counted yet | [^\n]*| relay ") ~= nil
+        and wtext:find("MARK 1 =====[^\n]*\n[^\n]*STATE [^\n]*\n[^\n]*SNAP on the screen: [^\n]*\n[^\n]*SNAP the player: [^\n]*\n[^\n]*SNAP enemies within 40 m: ") ~= nil,
+        "that key is the file's first mark: how the game stands right then, and the whole picture under it")
+    w:run(11)
+    wtext = logOf(wh)
+    local wfps = tonumber(wtext:match("STATE (%d+) frames a second"))
+    check(wfps and wfps >= 55 and wfps <= 65 and wtext:find("the mod [%d%.]+ ms a second %(most in %a+, ") ~= nil
+        and has(wtext, "PLAY the player is in the world.") and has(wtext, "PLAY map - -> Map_Xigu")
+        and has(wtext, "UE4SS (12:11:09.991) UE4SS - v4.0.0 Beta") and wh.opens["UE4SS.log"] == 1
+        and net(wh).profile ~= nil and quiet(wg),
+        "from there on the session is recorded as it ever was: the frames (" .. tostring(wfps) .. "), the mod's time, what changes, UE4SS.log")
+    wh.keys["F7"] = true
+    w:run(0.2)
+    wh.keys["F7"] = nil
+    w:run(0.2)
+    local second = wh.env.PBZ.status.lastShown["playlog2"]
+    check(marks(wh) == 2 and second and second.text == "marked in the play log." and select(2, logOf(wh)) == wname,
+        "and F7 again marks a moment in it, as it ever did")
+    -- Both sticks pressed in begin it too (a handheld has no F7), once a hold; one stick alone doesn't.
+    wg.keys["Gamepad_LeftThumbstick"] = true
+    w:run(2)
+    local oneStick = quiet(wg)
+    wg.keys["Gamepad_RightThumbstick"] = true
+    w:run(0.4)
+    local tooShort = quiet(wg)
+    w:run(3)
+    local gtext, gname = logOf(wg)
+    local gbegan = wg.env.PBZ.status.lastShown["playlog1"]
+    local heldOnce = marks(wg)
+    wg.keys["Gamepad_RightThumbstick"] = nil
+    w:run(0.2)
+    wg.keys["Gamepad_RightThumbstick"] = true
+    w:run(1)
+    local heldAgain = marks(wg)
+    wg.keys["Gamepad_LeftThumbstick"], wg.keys["Gamepad_RightThumbstick"] = nil, nil
+    check(oneStick and tooShort and gname ~= nil and has(gtext, "role=Guest") and heldOnce == 1 and heldAgain == 2
+        and gbegan and gbegan.text == "the play log records from now. F7 marks a moment in it.",
+        string.format("both sticks pressed in for 0.7 s begin it too, once a hold, and mark it after: %d, %d marks", heldOnce, heldAgain))
+    allErrors(w)
+    -- An ini that says nothing of the play log waits for the key as well.
+    local bare = Session.new(SIM_SCRIPTS, { "Host" }, false, ENEMIES)
+    local b = bare.pcs[1]
+    bare:run(12)
+    local bareQuiet = quiet(b)
+    b.keys["F7"] = true
+    bare:run(0.2)
+    b.keys["F7"] = nil
+    bare:run(0.2)
+    check(bareQuiet and select(2, logOf(b)) ~= nil and marks(b) == 1 and b.env.PBZ.playlog.on == true,
+        "an ini with no PlayLog line: the same, nothing till the key")
+    allErrors(bare)
     -- PlayLog = Off.
     local off = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = Off\n")
     off:run(15)
+    off.pcs[1].keys["F7"] = true
+    off:run(0.3)
+    off.pcs[1].keys["F7"] = nil
+    off:run(0.3)
     local none = true
     for _, pc in ipairs(off.pcs) do
         for fileName in pairs(pc.files) do
@@ -18963,7 +19085,7 @@ local function thePlayLog()
         end
         none = none and next(pc.writing) == nil and pc.env.PBZ.playlog == nil and net(pc).profile == nil
     end
-    check(none, "PlayLog = Off: no file, no list, and the mod's time isn't counted")
+    check(none, "PlayLog = Off: no file, no list, the mod's time isn't counted, and F7 begins nothing")
     allErrors(off)
 end
 

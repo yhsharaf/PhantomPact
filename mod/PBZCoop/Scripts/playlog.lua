@@ -12,9 +12,18 @@
 --     (while co-op is on: the mod knows the enemies only then) the enemies near.
 -- The files are playlog-<date>-<time>.txt in the mod folder's logs folder (the mod folder itself where there's none: Lua
 -- can't make one), the newest KEEP kept (PlayLogKeep in PhantomPact.ini); a session goes on in a next file at
--- PART_BYTES. PlayLog = Off there: no log. No addresses and no names in it: an IP is written as its kind of network; a
+-- PART_BYTES. No addresses and no names in it: an IP is written as its kind of network; a
 -- Steam ID, a partner's Steam name, a host's name and a user's folder not at all; the Secret and the host's address as
 -- set or not. (Players attach it to public reports.)
+-- When it records (PlayLog in PhantomPact.ini). The user, 12-09: "stop tracking logs because it makes everyone lag
+-- unless a person presses a button then the log start recording". So:
+--   On (what every ini says, an older version's too): nothing is written and nothing of the game is looked at until
+--     the player presses the mark's key (F7, or both sticks pressed in). Till then the log is one look at that key
+--     every WAIT_KEY_MS, and the mod's last BEFORE lines kept in memory; at the key the file begins with its head,
+--     those lines, and the mark, and the session is recorded from there on as it ever was.
+--   Always: recorded from the game's start, as every version before 1.7.9 did (for trouble that is over before a
+--     key can be pressed: a start that fails, a crash in the first minute).
+--   Off: no log, and no key.
 -- It reads the game and writes its own files, nothing else, and a failure here ends the log, never the mod. What it
 -- reads, it reads by calls that change nothing the mod goes by: not game.sequenceOn, which spaces its searches for the
 -- game's sequence manager (a look from here used one up, and the host saw its scene two seconds late). One thing a
@@ -26,6 +35,10 @@ return function(api)
 
     local play = {
         on = false,
+        waiting = false,                    -- no file yet: the player's key begins one (PlayLog = On)
+        WAIT_KEY_MS = 50,                   -- while waiting: that key looked at this often (a press lasts longer)
+        WAIT_STICKS_EVERY = 5,              -- ... and the two sticks at every so many of those looks (they're held)
+        BEFORE = 200,                       -- the mod's last lines before the key, kept for the file's beginning
         KEEP = 12,                          -- files kept, the oldest deleted as a new one begins (PlayLogKeep)
         KEEP_MOST = 500,
         PART_BYTES = 8 * 1024 * 1024,       -- a file this big is closed, and the session goes on in the next
@@ -126,9 +139,14 @@ return function(api)
         return text
     end
 
+    -- While the log waits for the player's key: the mod's last lines, in a ring (the text and when it was said). No
+    -- file, and nothing of the game read.
+    local beforeText, beforeAt, beforeN, beforeAll = nil, nil, 0, 0
+
     local function stop()
         local f = file
-        file, play.on = nil, false
+        file, play.on, play.waiting = nil, false, false
+        beforeText, beforeAt = nil, nil
         if f then
             pcall(function() f:close() end)
         end
@@ -190,8 +208,9 @@ return function(api)
         return true
     end
 
-    local function put(text)
-        local t = os.clock() - clock0
+    -- (at: when the line was said, for one kept from before the file began; else now.)
+    local function put(text, at)
+        local t = at or (os.clock() - clock0)
         local whole = math.floor(t)
         if whole ~= stampedAt then
             stampedAt = whole
@@ -224,10 +243,16 @@ return function(api)
     end
 
     -- A line into the file: every one the mod says (main.lua's log), and this log's own. Never an error out of here: the
-    -- mod's own work called it.
-    local function line(text)
-        if file and not pcall(put, tostring(text)) then
-            stop()
+    -- mod's own work called it. (While the log waits for the player's key: kept, the last BEFORE of them.)
+    local function line(text, at)
+        if file then
+            if not pcall(put, tostring(text), at) then
+                stop()
+            end
+        elseif beforeText then
+            beforeN = beforeN % play.BEFORE + 1
+            beforeText[beforeN], beforeAt[beforeN] = text, os.clock() - clock0
+            beforeAll = beforeAll + 1
         end
     end
     play.line = line
@@ -436,7 +461,9 @@ return function(api)
     local function state(whole)
         local now = os.clock()
         local span = math.max(now - (stateAt or clock0), 0.001)
-        local out = { string.format("STATE %.0f frames a second, the longest %.0f ms", frames / span, worst * 1000) }
+        -- (None counted yet: the mark that began the file, the frames counted only from there.)
+        local out = { frames > 0 and string.format("STATE %.0f frames a second, the longest %.0f ms", frames / span, worst * 1000)
+            or "STATE the frames aren't counted yet" }
         frames, worst, stateAt = 0, 0, now
         -- The mod's own time on the game thread, by stage (coop.lua's runStage counts it while net.profile is there: this
         -- log's own table, or a developer's, which is left alone).
@@ -759,13 +786,15 @@ return function(api)
     end
 
     -- The player's mark: a line that stands out, how the game stands right then, and a word on the screen that it's noted.
-    local function mark()
+    -- (began: the mark whose key began the file. Its word says that the log records from now.)
+    local function mark(began)
         play.marks = play.marks + 1
         line("MARK " .. play.marks .. " ==================== the player marked this moment ====================")
         try("the state", state, true)
         snapshot()
         if api.status and api.status.notify then
-            pcall(api.status.notify, "playlog" .. play.marks, "marked in the play log.")
+            pcall(api.status.notify, "playlog" .. play.marks, began == true
+                and "the play log records from now. F7 marks a moment in it." or "marked in the play log.")
         end
     end
     play.mark = mark
@@ -878,30 +907,119 @@ return function(api)
         end)
     end
 
-    local function start()
-        local s = settings()
-        if (s.playlog or "on"):lower() == "off" then
-            return
-        end
-        local kept = tonumber(s.playlogkeep)
-        if kept and kept == kept then
-            play.KEEP = math.floor(math.max(1, math.min(play.KEEP_MOST, kept)))
-        end
-        stem = "playlog-" .. os.date("%Y%m%d-%H%M%S", time0)
+    -- The session's file begun: as the mod loads (PlayLog = Always), or at the player's key (late: under its head go
+    -- the mod's last lines from before it, each with the time it was said). True if there is a file.
+    local function record(s, late)
+        stem = "playlog-" .. os.date("%Y%m%d-%H%M%S", late and os.time() or time0)
         for _, dir in ipairs({ api.modDir() .. "logs/", api.modDir() }) do
             folder = dir
             if openPart() then
                 break
             end
         end
+        local kept, keptAt, newest, all = beforeText, beforeAt, beforeN, beforeAll
+        beforeText, beforeAt, beforeN, beforeAll = nil, nil, 0, 0
+        play.waiting = false
         if not file then
-            return
+            return false
         end
         play.on = true
         header(s)
+        if late then
+            local count = kept and math.min(all, play.BEFORE) or 0
+            line(string.format("Nothing was recorded till the player's key (F7, or both sticks pressed in), %.0f s into the session: the times "
+                .. "here are the session's.%s", os.clock() - clock0,
+                count > 0 and string.format(" The mod's last %d lines before the key (of %d), each with its own time:", count, all)
+                or " The mod had said nothing before the key."))
+            for i = 1, count do
+                local at = (newest - count + i - 1) % play.BEFORE + 1
+                line(kept[at], keptAt[at])
+            end
+            line("From here on, as it happens.")
+            stateAt = os.clock()        -- (the first STATE is of the time recorded, not of the session)
+        end
         if file then
             loops()
         end
+        return file ~= nil
+    end
+
+    -- Waiting for the player's key: F7 looked at every WAIT_KEY_MS, the sticks (held MARK_HOLD_S) at every fifth look,
+    -- on the game thread as every key of the mod's is read (panel.lua says why not UE4SS's own key binds). Nothing
+    -- else runs till then. (A loop can't be ended in this UE4SS: once the file is begun it idles.)
+    local function waitForKey(s)
+        local looks, failed = 0, 0
+        local function pressed()
+            local pc = getPlayer1()
+            if not valid(pc) then
+                return false
+            end
+            keys = keys or { mark = { KeyName = FName("F7") }, left = { KeyName = FName("Gamepad_LeftThumbstick") },
+                right = { KeyName = FName("Gamepad_RightThumbstick") } }
+            local now = os.clock()
+            local key = pc:IsInputKeyDown(keys.mark) == true
+            looks = looks + 1
+            -- (The sticks: at every fifth look, and at every one while they're seen pressed in, so the hold is as long
+            -- as the keys' own loop asks. The right one only if the left is down.)
+            local held = false
+            if sticksAt ~= nil or looks % play.WAIT_STICKS_EVERY == 0 then
+                if pc:IsInputKeyDown(keys.left) == true and pc:IsInputKeyDown(keys.right) == true then
+                    sticksAt = sticksAt or now
+                    held = not sticksDone and now - sticksAt >= play.MARK_HOLD_S
+                else
+                    sticksAt, sticksDone = nil, false
+                end
+            end
+            if held then
+                sticksDone = true       -- (the keys' own loop takes over: this hold isn't marked a second time)
+            end
+            local go = held or (key and not keyWas)
+            keyWas = key
+            return go
+        end
+        LoopInGameThreadWithDelay(play.WAIT_KEY_MS, function()
+            if not play.waiting then
+                return false
+            end
+            local ok, go = pcall(pressed)
+            if not ok then
+                failed = failed + 1
+                if failed >= play.TRIES then
+                    stop()      -- (the key can't be read here: no log, and no more looks)
+                    pcall(api.log, "Play log: its key can't be read here (" .. tostring(go) .. "). PlayLog = Always in PhantomPact.ini records from the game's start.")
+                end
+            elseif go then
+                local began, there = pcall(record, s, true)
+                if began and there then
+                    mark(true)
+                else
+                    stop()
+                    pcall(api.log, "Play log: no file could be made for it in the mod folder" .. (began and "" or (" (" .. tostring(there) .. ")"))
+                        .. ", so nothing is recorded.")
+                end
+            end
+            return false
+        end)
+    end
+
+    local function start()
+        local s = settings()
+        local mode = (s.playlog or "on"):lower()
+        if mode == "off" then
+            return
+        end
+        local kept = tonumber(s.playlogkeep)
+        if kept and kept == kept then
+            play.KEEP = math.floor(math.max(1, math.min(play.KEEP_MOST, kept)))
+        end
+        if mode == "always" then
+            record(s, false)
+            return
+        end
+        -- (On, and any other word: see the top. An ini from before 1.7.9 says On, which then meant from the start.)
+        play.waiting = true
+        beforeText, beforeAt = {}, {}
+        waitForKey(s)
     end
     if not pcall(start) then
         stop()

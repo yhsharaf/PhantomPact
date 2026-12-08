@@ -17,8 +17,10 @@ Host, client, or both? Which area or boss?
 - Game version / Steam build:
 
 **Logs (both players if you can)**
-- The play log of that session: `PBZ\platform\steam\ue4ss\Mods\PBZCoop\logs\playlog-<date>-<time>.txt` (attach the file;
-  after a restart the newest is the new session's: take the one before it. It holds no address, name or password)
+- The play log: press **F7** in the game as it happens (the log records from that press on), show the problem, then
+  attach `PBZ\platform\steam\ue4ss\Mods\PBZCoop\logs\playlog-<date>-<time>.txt`. For a crash, a freeze or trouble at
+  the start, set `PlayLog = Always` in `PhantomPact.ini` and play again, so the whole session is recorded. (It holds no
+  address, name or password)
 - `PBZ\platform\steam\ue4ss\UE4SS.log` (attach the file)
 - `PBZ\platform\steam\ue4ss\Mods\PBZCoop\net_status.txt` (paste it)
 
