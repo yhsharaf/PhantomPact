@@ -19,7 +19,7 @@ Key LoadAsset LoopAsync LoopInGameThreadWithDelay ModifierKey NotifyOnNewObject 
 RegisterConsoleCommandGlobalHandler RegisterConsoleCommandHandler RegisterCustomEvent RegisterCustomProperty RegisterHook
 RegisterInitGameStatePostHook RegisterInitGameStatePreHook RegisterKeyBind RegisterLoadMapPostHook RegisterLoadMapPreHook
 RegisterProcessConsoleExecPostHook RegisterProcessConsoleExecPreHook StaticConstructObject StaticFindObject UEHelpers UnregisterHook
-print_r CreateInvalidObject DumpAllObjects DumpAllActors GenerateSDK PBZ""".split())
+print_r CreateInvalidObject DumpAllObjects DumpAllActors GenerateSDK PBZ UE4SS""".split())
 TOKEN = re.compile(r"""
     (?P<comment>--\[(?P<lvl>=*)\[.*?\](?P=lvl)\]|--[^\n]*)
   | (?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\[(?P<slvl>=*)\[.*?\](?P=slvl)\])
@@ -111,7 +111,7 @@ def check(path):
                     j += 1
             continue
         if kind == "name":
-            if prev in (".", ":"):
+            if prev in (".", ":", "::", "goto"):      # (a field, a method, a label and a jump to one: no variables)
                 continue
             if nxt == "=" and toks[i + 2 if i + 2 < len(toks) else i][1] != "=" and prev in ("{", ","):
                 continue      # a key in a table constructor

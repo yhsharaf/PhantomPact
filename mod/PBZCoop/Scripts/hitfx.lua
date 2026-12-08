@@ -241,12 +241,11 @@ return function(api)
 
     -- UE4SS 4.0.0 can fault while converting PostEvent's unused delegate.
     -- Keep the sound at the actor's position and retain any stronger guard decision.
-    if UE4SS and UE4SS.GetVersion then
-        local major, minor, patch = UE4SS.GetVersion()
-        if major == 4 and minor == 0 and patch == 0 then
-            guard.way.swing = math.max(2, guard.way.swing)
-            guard.way.hit = math.max(2, guard.way.hit)
-        end
+    -- (Pull request 26, Reliacrt. Every UE4SS 4 and later, not 4.0.0 alone: no later build is known to be free of it,
+    -- and the sound at its place is as good. The loader's version is pbz.lua's to ask: game.loaderMajor.)
+    if game.loaderMajor() >= 4 then
+        guard.way.swing = math.max(2, guard.way.swing)
+        guard.way.hit = math.max(2, guard.way.hit)
     end
 
     -- What the guard holds back on this PC, for the setting's line in the log: nothing said while nothing is.
@@ -299,6 +298,9 @@ return function(api)
     -- it is known, for the note.
     local function post(kind, ev, actor, name)
         local way = guard.way[kind]
+        if way == 1 and game.loaderMajor() >= 4 then
+            way = 2         -- (never the call bound to the actor on that loader, whatever set the guard back: above)
+        end
         if way >= 3 or not (isA(ev, AK_EVENT) and isA(actor, ACTOR)) then
             return nil
         end

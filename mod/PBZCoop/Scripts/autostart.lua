@@ -16,6 +16,7 @@ return function(api)
     local KNOWN_BUILDS = {
         [511072344] = "Steam build 26266538",
         [498913272] = "Steam build 26367565",     -- the 2026-11-04 update
+        [485600760] = "Steam build 26936481",     -- the 2026-11-28 update
     }
     pcall(function()
         local f = io.open(modRoot() .. "../../../PBZ.exe", "rb")
@@ -31,6 +32,14 @@ return function(api)
                 .. "features may fail."
             log("WARNING: this game build (PBZ.exe " .. tostring(size) .. " bytes) wasn't tested with Phantom Pact "
                 .. tostring(api.version) .. ". Co-op may partly fail; check for a Phantom Pact update.")
+        end
+    end)
+    -- The loader's own version, for a report's log: UE4SS 4 is not the 3.0.1 build the install guide names, and
+    -- differs where pbz.lua's loaderVersion says.
+    pcall(function()
+        local major, minor, patch = api.game.loaderVersion()
+        if major > 0 then
+            log(string.format("UE4SS %d.%d.%d.", major, minor, patch))
         end
     end)
 

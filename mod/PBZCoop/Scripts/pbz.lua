@@ -3208,6 +3208,29 @@ return function(api)
         return bar ~= nil
     end
 
+    -- UE4SS's own version, the loader this mod runs in: its three numbers (3, 0, 1 for the build the install guide
+    -- names; 4, 0, 0 for UE4SS's release of 2026-11-12, which some players run), zeros where it can't be asked. Asked
+    -- once. What it is for: 4 handles a game call's callback (a delegate) by new code of its own, and an empty one
+    -- handed over, as 3 took it, crashed two guests there (pull request 26, Reliacrt: both stacks inside that
+    -- conversion). Every 4.x is held to be so till one is seen that isn't: a call that needs no callback is as good.
+    function game.loaderVersion()
+        if game.loaderSeen == nil then
+            local major, minor, patch = 0, 0, 0
+            pcall(function()
+                if UE4SS and UE4SS.GetVersion then
+                    local a, b, c = UE4SS.GetVersion()
+                    major, minor, patch = tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
+                end
+            end)
+            game.loaderSeen = { major, minor, patch }
+        end
+        return game.loaderSeen[1], game.loaderSeen[2], game.loaderSeen[3]
+    end
+
+    function game.loaderMajor()
+        return (game.loaderVersion())
+    end
+
     -- One of the game's own sounds (a Wwise event: path "/Game/Wwise/Events/.../Name"), played on an actor: its music's
     -- stingers, its UI's. Loaded when first wanted (not just after a load: the world's quiet, as for searches). The
     -- playing id, or nil.
@@ -3224,6 +3247,36 @@ return function(api)
         end
         local lib = StaticFindObject("/Script/AkAudio.Default__AkGameplayStatics")
         if not (valid(ev) and valid(lib)) then
+            return nil
+        end
+        -- (On UE4SS 4 the call bound to an actor can take the game down: it has a callback to hand over, nothing here,
+        -- and that loader's conversion of it faults (loaderMajor). There the sound engine's call for a place, at the
+        -- actor's, which takes none. By its build that call wants a name for the event before the world's object or
+        -- not: found by trying, the other is refused before any call is made. hitfx.lua's post, the same.)
+        if game.loaderMajor() >= 4 then
+            if game.soundPlaceArgs == false then
+                return nil
+            end
+            local at, id
+            if not pcall(function()
+                local l = actor:K2_GetActorLocation()
+                at = { X = l.X, Y = l.Y, Z = l.Z }
+            end) then
+                return nil
+            end
+            local turn = { Pitch = 0.0, Yaw = 0.0, Roll = 0.0 }
+            if game.soundPlaceArgs ~= 5 and pcall(function() id = lib:PostEventAtLocation(ev, at, turn, actor) end) then
+                game.soundPlaceArgs = 4
+                return id
+            end
+            if game.soundPlaceArgs ~= 4 and pcall(function() id = lib:PostEventAtLocation(ev, at, turn, "", actor) end) then
+                game.soundPlaceArgs = 5
+                return id
+            end
+            if game.soundPlaceArgs == nil then
+                game.soundPlaceArgs = false
+                log("Sounds: this game's sound engine has no call for a sound at a place that fits: the mod's own stay silent on this UE4SS.")
+            end
             return nil
         end
         local ok, id = pcall(function() return lib:PostEvent(ev, actor, 0, {}, false) end)

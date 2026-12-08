@@ -10029,6 +10029,34 @@ local function partnerSwingSounds()
         on, placed = guestSwings(t, hh, gg, A1)
         check(#on == 0 and #placed == 1 and placed[1].ev == LIGHT_EV and guardOf(hh).way.hit == 2,
             "UE4SS 4.0.0 plays partner audio positionally from the first swing")
+        -- (The mod's own sounds too, pbz.lua's playSound (a match's count): the same call bound to an actor.)
+        local SOUND = LIGHT_EV:match("^(.-)%.[^.]+$")
+        local function ownSound(pc)
+            local bound, at = #pc.swingSounds, #pc.swingSoundsAt
+            local ok = pcall(pc.env.PBZ.game.playSound, SOUND, pc.pawn)
+            return ok, #pc.swingSounds - bound, #pc.swingSoundsAt - at
+        end
+        local okOwn, ownBound, ownAt = ownSound(hh)
+        check(okOwn and ownBound == 0 and ownAt == 1 and hh.swingSoundsAt[#hh.swingSoundsAt].ev == LIGHT_EV,
+            "and the mod's own sounds go by a place there too, none bound to an actor (" .. tostring(ownBound) .. ", "
+            .. tostring(ownAt) .. ")")
+        allErrors(t)
+        -- Any 4, a later one too; and on that loader a sound engine that wants the event's name as well.
+        t, hh, gg = after(nil, true, function() return 4, 2, 1 end)
+        t:run(2)
+        on, placed = guestSwings(t, hh, gg, A1)
+        okOwn, ownBound, ownAt = ownSound(hh)
+        check(#on == 0 and #placed == 1 and okOwn and ownBound == 0 and ownAt == 1,
+            "a later UE4SS 4 the same, with a sound engine that takes the event's name too")
+        allErrors(t)
+        -- The build the install guide names says 3: on the figure as ever, and the mod's own on the actor.
+        t, hh, gg = after(nil, false, function() return 3, 0, 1 end)
+        t:run(4.5)
+        on, placed = guestSwings(t, hh, gg, A1)
+        okOwn, ownBound, ownAt = ownSound(hh)
+        check(#on == 1 and #placed == 0 and guardOf(hh).way.hit == 1 and okOwn and ownBound == 1 and ownAt == 0,
+            "UE4SS 3 keeps the sounds on the figure and on the actor (" .. #on .. ", " .. #placed .. ", "
+            .. tostring(ownBound) .. ", " .. tostring(ownAt) .. ")")
         allErrors(t)
 
         -- The last session ended inside a swing's sound on a figure: at the figure's place from now on.
