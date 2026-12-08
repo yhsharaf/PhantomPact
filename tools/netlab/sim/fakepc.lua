@@ -1058,11 +1058,28 @@ function Fake.sceneManager(pc)
     local m = object(pc, "PBZLevelSequenceManager", { playing = false, ActiveSessionPlayer = nil, sequence = nil, frames = 240,
         rate = 1, posAt = 0, since = 0 })
     defs(pc, m, {
-        IsInSequence = function(self) return rawget(self, "__fields").playing end,
+        -- (held: the game still says a scene is on with nothing of it playing, a test's to set. The manager's own
+        -- FinishSequence ends that; finishTakes: what that call takes, for a game whose call isn't the one expected.)
+        IsInSequence = function(self) return rawget(self, "__fields").playing or rawget(self, "__fields").held == true end,
         GetCurrentSequence = function(self) return rawget(self, "__fields").sequence end,
-        -- (The manager stands in for its own sequence player.)
+        FinishSequence = function(self)
+            put(self, "held", false)
+            put(self, "finished", (rawget(self, "__fields").finished or 0) + 1)
+        end,
+        ForEachFunction = function(self, fn)
+            for _, n in ipairs({ "StartSequence", "FinishSequence", "IsInSequence" }) do
+                fn({ GetFName = function() return name(n) end, ForEachProperty = function(_, each)
+                    for _, p in ipairs(n == "FinishSequence" and rawget(self, "__fields").finishTakes or {}) do
+                        each({ GetFName = function() return name(p) end })
+                    end
+                end })
+            end
+        end,
+        GetSuperStruct = function() return nil end,
+        -- (The manager stands in for its own sequence player. playerSequence: the player is another sequence's.)
         IsPlaying = function(self) return rawget(self, "__fields").playing end,
-        GetSequence = function(self) return rawget(self, "__fields").sequence end,
+        IsPaused = function(self) return rawget(self, "__fields").paused == true end,
+        GetSequence = function(self) return rawget(self, "__fields").playerSequence or rawget(self, "__fields").sequence end,
         GetFrameDuration = function(self) return rawget(self, "__fields").frames end,
         GetFrameRate = function() return { Numerator = 30, Denominator = 1 } end,
         -- (Where it is, at 30 frames a second: from where it was when it began or its speed last changed.)

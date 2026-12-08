@@ -8473,11 +8473,14 @@ return function(api)
     end
 
     -- This world's scene, ended where it would end by itself, as a skip does: what follows it runs.
-    function game.skipScene()
+    -- (wanted: the sequence by that name only, as scenePos and sceneRate ask. The player found can be another
+    -- sequence's, the last scene's still known or one playing on behind a fight: that one was sent to its end, and
+    -- the scene meant played on. Issue 21.)
+    function game.skipScene(wanted)
         local ok = false
         pcall(function()
             local p = game.inCutscene() and scenePlayer()
-            if p then
+            if p and (wanted == nil or sceneOf(p) == wanted) then
                 -- (At its own speed first: one still played faster to catch a partner's up (story.lua's keepPace) kept
                 -- that speed on a player the game uses again.)
                 pcall(function() p:SetPlayRate(1) end)
@@ -8486,6 +8489,108 @@ return function(api)
             end
         end)
         return ok
+    end
+
+    -- A QTE running in this world now: the controller's own list of them. (qte.lua reads the same list once a
+    -- second, for its rescue, and only on a guest; this is asked at the moment it matters, by anyone.)
+    function game.qteOn()
+        local on = false
+        pcall(function()
+            local pc = api.getPlayer1()
+            if valid(pc) then
+                pc.QTEManager:ForEach(function()
+                    on = true
+                end)
+            end
+        end)
+        return on
+    end
+
+    -- A scene the game still holds with nothing of it playing: its manager says "in sequence", and its session's
+    -- player stands stopped (not playing and not paused: a QTE's wait or a talk's pauses it), or there is none and
+    -- no sequence actor plays it. The player's input stays the scene's then, for good: a guest whose QTE scene the
+    -- mod had sent to its end on the host's word stood so till they closed the game (issue 21, on 1.7.8: "in a
+    -- scene" for three minutes, the camera on the player, nothing to be done). True, and its sequence's name where
+    -- that's known.
+    function game.sceneHeld()
+        if not valid(seqManager) then
+            return false
+        end
+        local ok, on = pcall(function() return seqManager:IsInSequence() end)
+        if not (ok and on == true) then
+            return false
+        end
+        local session = nil
+        pcall(function() session = seqManager.ActiveSessionPlayer end)
+        if not valid(session) then
+            return scenePlayer() == nil, nil
+        end
+        local stopped = false
+        pcall(function() stopped = session:IsPlaying() ~= true and session:IsPaused() ~= true end)
+        return stopped, sceneOf(session)
+    end
+
+    -- Such a scene ended the game's own way: its manager's FinishSequence, if the game says that call takes nothing
+    -- (asked of the game's own reflection, once; what it takes is said otherwise, and it isn't called on a guess),
+    -- then the player's controls back at their default, as qte.lua gives them back after a QTE with no end. Says what
+    -- it did, for the log. The call's name is the game's own, read from its program beside StartSequence and
+    -- IsInSequence. Not seen in the game as this was written (12-09: no memory free for a copy on the bench), so it
+    -- is only ever called for a player who can't move or do anything any more: story.lua's watch.
+    function game.endHeldScene()
+        if not valid(seqManager) then
+            return "no sequence manager"
+        end
+        if game.finishTakes == nil then
+            local takes = nil
+            pcall(function()
+                local cls, depth = seqManager:GetClass(), 0
+                while valid(cls) and takes == nil and depth < 4 do
+                    cls:ForEachFunction(function(fn)
+                        if takes == nil and fn:GetFName():ToString() == "FinishSequence" then
+                            takes = {}
+                            fn:ForEachProperty(function(p)
+                                local n = p:GetFName():ToString()
+                                if n ~= "ReturnValue" then
+                                    takes[#takes + 1] = n
+                                end
+                            end)
+                        end
+                    end)
+                    cls, depth = cls:GetSuperStruct(), depth + 1
+                end
+            end)
+            game.finishTakes = takes or false
+        end
+        local did, takes = {}, game.finishTakes
+        if takes == false then
+            did[#did + 1] = "the game has no FinishSequence to call"
+        elseif #takes > 0 then
+            did[#did + 1] = "FinishSequence takes (" .. table.concat(takes, ", ") .. ") here, so it wasn't called"
+        else
+            local ok, err = pcall(function() seqManager:FinishSequence() end)
+            did[#did + 1] = ok and "FinishSequence called" or ("FinishSequence failed (" .. tostring(err) .. ")")
+        end
+        pcall(function()
+            local pc, pawn = api.getPlayer1()
+            if not (valid(pc) and valid(pawn)) then
+                return
+            end
+            pcall(function()
+                local input = pawn.PBZNBInput
+                if valid(input) then
+                    input:ResetToDefaultInputMode()
+                end
+            end)
+            pcall(function()
+                StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"):SetInputMode_GameOnly(pc, false)
+            end)
+            pcall(function() pc:ResetIgnoreInputFlags() end)
+            pcall(function() pawn:EnableInput(pc) end)
+            did[#did + 1] = "your controls given back"
+        end)
+        local ok, on = pcall(function() return seqManager:IsInSequence() end)
+        did[#did + 1] = (ok and on == true) and "the game still says a scene is on" or "the game says no scene is on now"
+        return table.concat(did, "; ")
     end
 
     function game.mapName(contextActor)

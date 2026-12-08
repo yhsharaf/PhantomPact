@@ -1026,6 +1026,56 @@ return function(api)
     }
     story.together = true
 
+    -- A scene with a QTE in it: one seen running in it at a look (tog.qteIn), or said by its sequence's name
+    -- ("Seq046-2-QTE-Goal-Seq047"). Each world's player answers their own. The host passing theirs ends the host's
+    -- scene early, which read as a skip and was told; the guest's same scene, sent to its end in its middle, held
+    -- them for good: "in a scene", unable to move, pick up or travel, till they closed the game (issue 21, on
+    -- 1.7.8; before it a Nexus report on 1.6.6, whose guard asked qte.lua's look, a second old at worst and blind
+    -- to a QTE not begun yet). So such a scene's early end isn't told as a skip, and a skip of one isn't taken.
+    function tog.hasQte(name)
+        return name ~= nil and (tog.qteIn == name or name:upper():find("QTE", 1, true) ~= nil)
+    end
+
+    -- A scene the game holds with nothing of it playing (pbz.lua's game.sceneHeld), on a guest: the same dead end,
+    -- however it came about. After HELD_S of it with the camera on the player, who stands where they stood, isn't
+    -- down, has no QTE to answer, no talk, no card, no menu and no screen of the game's up, in a game not paused:
+    -- ended the game's own way (game.endHeldScene), HELD_TRIES times at most, and said in the log with what was
+    -- done. Never a scene that plays or waits on the player, and never on the host, whose scenes the mod doesn't end.
+    tog.HELD_S, tog.HELD_TRIES, tog.HELD_CM = 20, 2, 30
+    function tog.watchHeld(now, name)
+        local net = coop.net
+        local held, sequence = false, nil
+        if not name and net and net.enabled and not net.pvp and not net.arena and game.sceneHeld then
+            held, sequence = game.sceneHeld()
+        end
+        local pc, pawn = api.getPlayer1()
+        if not held or not (valid(pc) and valid(pawn)) or game.isDead(pawn) then
+            tog.held = nil
+            return
+        end
+        local l, h = pawn:K2_GetActorLocation(), tog.held
+        if not h or math.abs(l.X - h.x) + math.abs(l.Y - h.y) + math.abs(l.Z - h.z) > tog.HELD_CM then
+            tog.held = { since = now, x = l.X, y = l.Y, z = l.Z, tries = h and h.tries or 0 }
+            return
+        end
+        if now - h.since < tog.HELD_S or h.tries >= tog.HELD_TRIES then
+            return
+        end
+        h.since = now           -- (asked again after as long, whatever comes of this look)
+        -- (Nor with a bell's menu or one of the game's screens up, a load among them: asked here only, once in HELD_S.)
+        local paused, screens = false, api.localcoop
+        pcall(function() paused = api.gs():IsGamePaused(pc) == true end)
+        if paused or (game.qteOn and game.qteOn()) or (api.qte and api.qte.active)
+            or (game.inDialogue and game.inDialogue()) or (game.cardOpen and game.cardOpen())
+            or (screens and screens.bellMenuUp and (screens.bellMenuUp() or screens.screenUp())) then
+            return
+        end
+        h.tries = h.tries + 1
+        log(string.format("In a scene (%s) for %d s with nothing of it playing, and you haven't been able to move: ending it the game's own way.",
+            tostring(sequence or "its name isn't known"), tog.HELD_S))
+        log("That scene: " .. tostring(game.endHeldScene()) .. ".")
+    end
+
     local function mapWord()
         local net = coop.net
         return (tostring(net and net.localMap or "?"):gsub("%s", "_"))
@@ -1503,6 +1553,10 @@ return function(api)
         nextScene = now + SCENE_S
         ringLook(now)           -- (here too, for a coop.lua with no frame ticks: twice does nothing more)
         local name = game.sceneName()
+        -- (A QTE running in this world's scene, at any look of it: tog.hasQte.)
+        if name and tog.qteIn ~= name and ((game.qteOn and game.qteOn()) or (api.qte and api.qte.active)) then
+            tog.qteIn = name
+        end
         -- (What this world's last scene gained by playing faster, keepPace: it ended that much early, and that's no skip.)
         local gained = tog.gained
         tellScene(now, name)
@@ -1523,6 +1577,9 @@ return function(api)
                     local pos, seen = game.sequencePos and game.sequencePos(mine), tog.seen
                     if bellScene(mineAt) then
                         log("Scene " .. mine .. " came with this player's own first ring of a bell: its end isn't told as a skip.")
+                    elseif tog.hasQte(mine) then
+                        -- (A QTE passed ends its scene early: no skip, and the guest's own waits on the guest. Issue 21.)
+                        log("Scene " .. mine .. " has a QTE in it: its early end isn't told as a skip, each player answers their own.")
                     elseif pos and seen and seen.name == mine
                         and math.abs(pos - (seen.pos + (now - seen.at))) <= tog.PLAYS_ON_S then
                         log(string.format("Scene %s ended %.1f s into its sequence, which plays on: the camera's part was over, no skip.",
@@ -1551,18 +1608,25 @@ return function(api)
         if name ~= theirs then
             theirs, theirsAt = name, now
         end
+        tog.watchHeld(now, name)
         if not name then
             ended = nil
             return
         end
         local t = coop.net.target
-        -- (Not while a QTE runs here: the host passing its own QTE ended its scene early, and the guest's same scene was sent
-        -- to its end in the middle of theirs, leaving them stuck in it: 沐小葵's third phase, a Nexus report on 1.6.6.)
+        -- (Not a scene with a QTE in it: the host passing its own QTE ended its scene early, and the guest's same scene was
+        -- sent to its end in the middle of theirs, leaving them stuck in it: 沐小葵's third phase, a Nexus report on 1.6.6,
+        -- and again on 1.7.8, issue 21, where the look for a QTE running here was a second old. tog.hasQte. A host on
+        -- 1.7.8 or older still tells such an end as a skip: said once, and left.)
         if name ~= ended and not bellScene(theirsAt) and hostSkipped[name] and now - hostSkipped[name] <= LATE_S and t
-            and t.Map == coop.net.localMap
-            and not (game.inDialogue and game.inDialogue()) and not (api.qte and api.qte.active) and game.skipScene() then
-            ended = name                        -- (until it takes: the scene's player can be found a moment after it starts)
-            log("The host skipped " .. name .. ": skipped here too.")
+            and t.Map == coop.net.localMap and not (game.inDialogue and game.inDialogue()) then
+            if tog.hasQte(name) then
+                ended = name
+                log("The host's " .. name .. " ended early, and it has a QTE in it: yours plays on, for your own answer.")
+            elseif game.skipScene(name) then
+                ended = name                    -- (until it takes: the scene's player can be found a moment after it starts)
+                log("The host skipped " .. name .. ": skipped here too.")
+            end
         end
     end
 

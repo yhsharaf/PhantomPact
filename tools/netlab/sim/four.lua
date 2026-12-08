@@ -11621,6 +11621,199 @@ local function bossScenes()
     allErrors(s)
 end
 
+-- Issue 21 (on 1.7.8): a guest stood "in a scene" for good after 沐小葵's third phase, unable to move, pick up or
+-- travel. The reporter's play log: the scene with the QTE in it (Seq046-2-QTE-Goal-Seq047) began in both worlds, the
+-- host's ended 18 s in, their QTE answered, that was told as a skip, and the guest's same scene was sent to its end in
+-- its middle. From then the game held the guest in a scene with nothing of it playing, the camera on the player, for the
+-- three minutes till they closed the game.
+local function aSceneWithAQte()
+    part("a scene with a QTE in it")
+    local NAME, NAME_PATTERN = "Seq046-2-QTE-Goal-Seq047", "Seq046%-2%-QTE%-Goal%-Seq047"
+    local function named(n)
+        return { GetFName = function() return { ToString = function() return n end } end, IsValid = function() return true end }
+    end
+    -- (A QTE in the controller's list, as stuckQte's; the game's own ending of it does nothing here, so it stays up
+    -- till the test takes it down.)
+    local function qte(pc)
+        local ctrl = pc.env.PBZ.getPlayer1()
+        local q = { active = true }
+        local obj = named("QTE_Goal")
+        Fake.put(ctrl, "QTEManager", { ForEach = function(_, fn)
+            if q.active then
+                fn({ get = function() return obj end }, { get = function() return obj end })
+            end
+        end })
+        Fake.put(ctrl, "FinishQTEObject", function() end)
+        return q
+    end
+    local function skipped(pc)
+        return field(pc.scene, "skipped") or 0
+    end
+    local s, h, g = pair()
+    s:run(2)
+    Session.scene(h, true, NAME)
+    s:run(1)
+    Session.scene(g, true, NAME)
+    s:run(0.5)
+    Session.scene(h, false)
+    s:run(1)
+    check(count(h.sent, "^E SCENE skip ") == 0, "the host's ends early, their QTE answered: that isn't told as a skip")
+    check(count(h.logs, "Scene " .. NAME_PATTERN .. " has a QTE in it: its early end isn't told as a skip") == 1, "and the host's log says why")
+    check(skipped(g) == 0 and field(g.scene, "playing") == true, "the guest's plays on, for the guest's own answer")
+    g.env.PBZ.coop.handlers.SCENE("skip " .. NAME)
+    s:run(1)
+    check(skipped(g) == 0 and field(g.scene, "playing") == true
+        and count(g.logs, "The host's " .. NAME_PATTERN .. " ended early, and it has a QTE in it: yours plays on") == 1,
+        "an older host's word that it was skipped isn't taken either, and the guest's log says so")
+    s:run(3)
+    check(skipped(g) == 0 and count(g.logs, "ended early, and it has a QTE in it") == 1, "once, and not taken later")
+
+    -- (A scene whose name doesn't say it: a QTE seen running in it, at any look of it.)
+    Session.scene(g, false)
+    s:run(1)
+    local hq = qte(h)
+    Session.scene(h, true, "Seq050")
+    s:run(1)
+    Session.scene(g, true, "Seq050")
+    s:run(0.5)
+    hq.active = false
+    Session.scene(h, false)
+    s:run(1)
+    check(count(h.sent, "^E SCENE skip ") == 0 and skipped(g) == 0 and field(g.scene, "playing") == true,
+        "nor a scene of any name with a QTE seen running in it in the host's world")
+    Session.scene(g, false)
+    s:run(2)
+    Session.scene(h, true, "Seq051")
+    Session.scene(g, true, "Seq051")
+    s:run(2)
+    local gq = qte(g)
+    g.env.PBZ.coop.handlers.SCENE("skip Seq051")
+    s:run(0.5)
+    check(skipped(g) == 0 and count(g.logs, "The host's Seq051 ended early, and it has a QTE in it") == 1,
+        "a skip that comes the moment the guest's own QTE begins isn't taken: the QTE is looked for then, not a second before")
+    gq.active = false
+    Session.scene(h, false)
+    Session.scene(g, false)
+    s:run(2)
+
+    -- (A scene with none in it: skipped for both, as before.)
+    Session.scene(h, true, "Seq302")
+    s:run(1)
+    Session.scene(g, true, "Seq302")
+    s:run(0.5)
+    Session.scene(h, false)
+    s:run(1)
+    check(skipped(g) == 1 and field(g.scene, "playing") == false and count(h.sent, "^E SCENE skip Seq302$") == 1,
+        "a scene with no QTE in it is still skipped for both")
+    -- (The player the mod finds can be another sequence's, the last scene's still known: that one isn't sent to its end.)
+    Session.scene(g, false)
+    s:run(1)
+    Session.scene(h, true, "Seq303")
+    s:run(1)
+    Session.scene(g, true, "Seq303")
+    Fake.put(g.scene, "playerSequence", named("Seq299"))
+    s:run(0.5)
+    Session.scene(h, false)
+    s:run(1)
+    check(count(h.sent, "^E SCENE skip Seq303$") == 1 and skipped(g) == 1 and field(g.scene, "playing") == true,
+        "a skip doesn't send another sequence's player to its end")
+    Fake.put(g.scene, "playerSequence", nil)
+    s:run(0.5)
+    check(skipped(g) == 2 and field(g.scene, "playing") == false, "the scene's own is, once it's the one found")
+    allErrors(s)
+
+    -- The dead end itself, however it comes about: the game says a scene is on, nothing of it plays, the camera is on
+    -- the player.
+    local function hold(session, pc, takes)
+        Session.scene(pc, true, NAME)
+        session:run(1)
+        Session.scene(pc, false)
+        Fake.put(pc.scene, "sequence", named(NAME))
+        Fake.put(pc.scene, "finishTakes", takes)
+        Fake.put(pc.scene, "held", true)
+    end
+    local function finished(pc)
+        return field(pc.scene, "finished") or 0
+    end
+    local t, th, tg = pair()
+    t:run(2)
+    hold(t, tg)
+    t:run(19)
+    check(finished(tg) == 0 and field(tg.scene, "held") == true, "a guest held in a scene with nothing of it playing: left alone for 19 s")
+    t:run(2)
+    check(finished(tg) == 1 and field(tg.scene, "held") == false, "at 20 s, not having moved: the scene is ended the game's own way")
+    check(count(tg.logs, "In a scene %(" .. NAME_PATTERN .. "%) for 20 s with nothing of it playing") == 1
+        and count(tg.logs, "That scene: FinishSequence called; your controls given back; the game says no scene is on now%.") == 1,
+        "and the log says what was done")
+    t:run(30)
+    check(finished(tg) == 1, "once: nothing more when no scene is on")
+    -- (A sequence that plays on with the camera back on the player, as in Bai Chilian's arena, is no dead end; nor
+    -- one the game has paused, as it does for an answer.)
+    Session.scene(tg, true, "Seq060")
+    Fake.put(tg.controller, "viewTarget", nil)
+    t:run(25)
+    check(finished(tg) == 1, "a sequence playing on behind the player's own camera isn't held")
+    Session.scene(tg, false)
+    hold(t, tg)
+    Fake.put(tg.scene, "paused", true)
+    t:run(25)
+    check(finished(tg) == 1 and field(tg.scene, "held") == true, "nor one the game has paused")
+    Fake.put(tg.scene, "paused", false)
+    Fake.put(tg.scene, "held", false)
+    t:run(1)
+    hold(t, th)
+    t:run(45)
+    check(finished(th) == 0, "never on the host, whose scenes the mod doesn't end")
+    allErrors(t)
+
+    -- (A player who can move isn't held; a QTE to answer or a screen of the game's up is the game's own wait.)
+    local m, _, mg = pair()
+    m:run(2)
+    hold(m, mg)
+    m:run(15)
+    Session.moveTo(mg, 900, 0)
+    m:run(15)
+    check(finished(mg) == 0, "a player who moved in it isn't taken for held: counted again from where they stand")
+    m:run(6)
+    check(finished(mg) == 1, "and ended 20 s after they last moved")
+    hold(m, mg)
+    local mq = qte(mg)
+    m:run(25)
+    check(finished(mg) == 1, "not while a QTE waits on the player")
+    mq.active = false
+    m:run(17)
+    check(finished(mg) == 2, "after it, at the next look 20 s on")
+    -- (A pause can't be tried here: linked, the mod itself takes a pause off within the frame.)
+    hold(m, mg)
+    Fake.screen(mg, "W_SystemMenu_C")
+    m:run(25)
+    check(finished(mg) == 2, "nor with one of the game's screens up")
+    mg.screens[#mg.screens] = nil
+    m:run(17)
+    check(finished(mg) == 3, "after that, the same")
+    allErrors(m)
+
+    -- (A game whose call takes something isn't called on a guess; no player of the scene's at all is held too.)
+    local u, _, ug = pair()
+    u:run(2)
+    hold(u, ug, { "Sequence", "bSkip" })
+    u:run(21)
+    check(finished(ug) == 0
+        and count(ug.logs, "That scene: FinishSequence takes %(Sequence, bSkip%) here, so it wasn't called; your controls given back; the game still says a scene is on%.") == 1,
+        "a game whose FinishSequence takes something: not called on a guess, the controls given back, and said")
+    u:run(70)
+    check(finished(ug) == 0 and count(ug.logs, "ending it the game's own way") == 2, "tried twice in all, no more")
+    allErrors(u)
+    local v, _, vg = pair()
+    v:run(2)
+    hold(v, vg)
+    Fake.put(vg.scene, "ActiveSessionPlayer", nil)
+    v:run(21)
+    check(finished(vg) == 1 and count(vg.logs, "In a scene %(its name isn't known%) for 20 s with nothing of it playing") == 1,
+        "held with no player of the scene's at all: ended the same way, its name not known")
+    allErrors(v)
+end
+
 local function fightsAndWhoIsLeft()
     part("a fight, and who's left in it")
     local s, h, g = pair()
@@ -19683,6 +19876,7 @@ return function(print_, scripts)
     memoryFlowers()
     hostsEnemiesHere()
     bossScenes()
+    aSceneWithAQte()
     playerReports()
     flowRetries()
     afterATrip()
