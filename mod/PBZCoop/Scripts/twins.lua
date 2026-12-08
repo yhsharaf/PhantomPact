@@ -574,7 +574,8 @@ return function(api)
 
     if coop.restListeners then
         coop.restListeners.twins = function(kind)
-            if (kind == "death" or kind == "bell") and net.restRefreshes then
+            -- (A host's trip too: the game makes its world's enemies anew at one, as at a death. coop.lua's onLocalRest.)
+            if (kind == "death" or kind == "bell" or kind == "trip") and net.restRefreshes then
                 twins.clearEverywhere("a rest")
             end
         end

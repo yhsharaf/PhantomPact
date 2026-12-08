@@ -14701,6 +14701,161 @@ local function elsewhere()
     allErrors(s)
 end
 
+-- 442. The game runs its respawn step for a player it sets down at a bell alive as well (the map's way to a bell, a
+-- talisman's, a domain's way out), the refresh twice in that frame. Read as a death and a bell rest at once, it
+-- refreshed the other player's world by hand under them, ended their fights and wiped who had killed what in both:
+-- "a teammate rings the bell to upgrade abilities while the other player goes off to fight monsters ... all monsters get
+-- wiped out" (Nexus, 12-01, on 1.7.8; issue 21's log has both words at each of its three trips).
+local function aTripIsNoRest()
+    part("a trip to a bell is nobody's rest")
+    local RESPAWN = "/Game/RenewalContent/Prototypes/Character/BP_RenewalPlayer.BP_RenewalPlayer_C:Respawn Refresh Monster"
+    local function refreshes(pc)
+        return count(pc.trace, "GameMode Refresh Monster")
+    end
+    local function told(pc)
+        return count(pc.sent, "^E R ") + count(pc.sent, "^E RH ")
+    end
+    -- The game's respawn step and its refresh, bare. (Session.respawned notes a death its test didn't play out: not here.)
+    local function step(pc)
+        for _, fn in ipairs(pc.hooks[RESPAWN]) do
+            fn()
+        end
+        Session.bell(pc)
+    end
+
+    -- A guest's trip, the host's world going on.
+    local s, h, g = pair()
+    net(g).hostKilled["sp:killedthere"] = true
+    net(h).deadSent["sp:gone"] = true
+    local hBefore = refreshes(h)
+    Session.tripped(g)
+    s:run(2)
+    check(told(g) == 0, "a guest's trip to a bell: no rest is told")
+    check(refreshes(h) == hBefore, "and the host's world isn't made anew under them")
+    check(net(g).hostKilled["sp:killedthere"] == true and net(g).pendingDeaths["sp:killedthere"] == true,
+        "what the host killed is still known to the guest, and put down again as it loads")
+    check(net(h).deadSent["sp:gone"] == true, "nor does the host forget what died in its world")
+    check(count(g.logs, "A trip: the game made your world's enemies anew") == 1 and count(g.logs, "You died and respawned") == 0
+        and count(g.logs, "Rested at a bell") == 0, "said as a trip, once: not as a death, nor as a bell rest")
+    allErrors(s)
+
+    -- A host's trip, the guest in a boss fight of its own that the host had walked into.
+    local t, th, tg = pair()
+    local boss = Session.enemyOn(tg, "boss")
+    Session.moveTo(tg, 2800, 3000)
+    t:run(1)
+    tg.hudLayout:RegisterBossHPBar(boss)
+    t:run(5)
+    local shown = net(th).partnerBosses["sp:boss"] == true and tg.env.PBZ.game.bossFightActive()
+    net(th).joinedBoss = "sp:boss"
+    local gBefore = refreshes(tg)
+    Session.moveTo(th, 90000.0, 0.0)            -- (set down at a bell, far off)
+    Session.tripped(th)
+    t:run(2)
+    check(shown and told(th) == 0, "a host's trip to a bell, the guest in a boss fight: no rest is told")
+    check(refreshes(tg) == gBefore and tg.env.PBZ.game.bossFightActive(),
+        "the guest's world isn't made anew under them, and their fight goes on")
+    check(count(tg.logs, "The host died and respawned") == 0 and count(tg.logs, "rested at a bell") == 0,
+        "nor is the guest told the host died, or rested")
+    check(net(th).joinedBoss == nil, "the host is out of the fight it had walked into: theirs to walk into again")
+    check(net(th).partnerBosses["sp:boss"] == true, "and the host still knows of the guest's fight")
+    check(count(th.logs, "A trip: the game made this world's enemies anew") == 1 and count(th.logs, "You died as host") == 0
+        and count(th.logs, "Rested at a bell") == 0, "said as a trip, once")
+    check(net(th).lateKill() == true, "for a moment after it a guest's killing blow, struck at an old body, is a plain one")
+    Session.moveTo(th, 2500, 2800)
+    t:run(6)
+    check(th.env.PBZ.game.bossFightActive() and net(th).pendingBosses["sp:boss"] == nil,
+        "back by the boss, the guest's fight is on the host's screen again")
+    check(net(th).lateKill() == false, "and a killing blow counts again")
+    allErrors(t)
+
+    -- What the guest's game ran stays its own at a host's trip: nothing was told, so nothing is taken back unsaid.
+    local v, vh, vg = pair()
+    Session.moveTo(vh, -2000, 300)
+    Session.moveTo(vg, 1700, 300)
+    v:run(4)
+    local handed = net(vh).guestRuns["sp:thug1"] == true and net(vg).mine["sp:thug1"] == true
+    local runs = count(vh.sent, "^E RUN sp:thug1 ")
+    Session.tripped(vh)
+    v:run(3)
+    check(handed and net(vh).guestRuns["sp:thug1"] == true and net(vg).mine["sp:thug1"] == true
+        and count(vh.sent, "^E RUN sp:thug1 ") == runs,
+        "an enemy the guest's game ran is still its own after the host's trip, with no word more of it")
+    allErrors(v)
+
+    -- A death is one the mod saw: its respawn step is a death's, told as ever. The same step with nobody dead is a trip.
+    local d, dh, dg = pair()
+    local before = refreshes(dg)
+    Session.die(dh)
+    d:run(2)
+    Session.revive(dh)
+    d:run(5)                                    -- (on their feet 5 s before the step comes: a slow load after the respawn)
+    step(dh)
+    d:run(2)
+    check(count(dh.sent, "^E R death$") == 1 and refreshes(dg) == before + 1,
+        "a host who died, on their feet 5 s before the game's respawn step: a death, told, the guest's world refreshed once")
+    d:run(12)
+    step(dh)
+    d:run(2)
+    check(told(dh) == 1 and refreshes(dg) == before + 1, "the same step 19 s after they stood up, nobody dead: a trip, not told")
+    Session.die(dg)
+    d:run(2)
+    step(dg)
+    Session.revive(dg)
+    d:run(2)
+    check(told(dg) == 0 and count(dg.logs, "You died and respawned") == 1 and count(dg.logs, "A trip: ") == 0,
+        "a guest's death is said as a death, and told to nobody, as ever")
+    Session.die(dh)
+    d:run(2)
+    step(dh)                                    -- (the step with them still down: a respawn the game hasn't finished)
+    d:run(1)
+    Session.revive(dh)
+    d:run(2)
+    check(count(dh.sent, "^E R death$") == 2 and told(dh) == 2, "the step with the host still down a second after it: a death")
+    allErrors(d)
+
+    -- One refresh, one word of it, however many times the game ran the step.
+    local o, oh = pair()
+    Session.bell(oh)
+    Session.bell(oh)
+    o:run(2)
+    check(count(oh.sent, "^E R bell$") == 1, "a refresh with no respawn step, run twice in a frame: one bell rest told, not two")
+    Session.bell(oh)
+    o:run(2)
+    check(count(oh.sent, "^E R bell$") == 2, "the next one, two seconds on, is told as ever")
+    oh.env.PBZ.game.restWordAt = oh.now - 6     -- (a word owed that never came)
+    Session.bell(oh)
+    o:run(2)
+    check(count(oh.sent, "^E R bell$") == 3, "a word owed for over five seconds holds nothing back")
+    Session.die(oh)
+    o:run(2)
+    Session.bell(oh)                            -- (the step's two runs, and the respawn's mark between them)
+    for _, fn in ipairs(oh.hooks[RESPAWN]) do
+        fn()
+    end
+    Session.bell(oh)
+    Session.revive(oh)
+    o:run(2)
+    check(count(oh.sent, "^E R death$") == 1 and count(oh.sent, "^E R bell$") == 3,
+        "a death whose refresh ran twice: one death told, and no bell rest with it")
+    allErrors(o)
+
+    -- In a party: a guest's trip is told to nobody and passed on by nobody; a host's neither.
+    local p = party()
+    spread(p)
+    p:run(2)
+    local ph, pa, pb, pc4 = p.pcs[1], p.pcs[2], p.pcs[3], p.pcs[4]
+    local was = refreshes(ph) + refreshes(pa) + refreshes(pb) + refreshes(pc4)
+    Session.tripped(pb)
+    p:run(2)
+    check(told(pb) == 0 and told(ph) == 0 and refreshes(ph) + refreshes(pa) + refreshes(pb) + refreshes(pc4) == was,
+        "in a party, a guest's trip: told to nobody, passed on by nobody, no world made anew for it")
+    Session.tripped(ph)
+    p:run(2)
+    check(told(ph) == 0 and refreshes(ph) + refreshes(pa) + refreshes(pb) + refreshes(pc4) == was, "nor for the host's")
+    allErrors(p)
+end
+
 local function lateJoiner()
     part("joining during a boss fight")
     local s = Session.new(SIM_SCRIPTS, { "Host", "Guest", "Guest", "Guest" }, true, ENEMIES)
@@ -15895,6 +16050,21 @@ local function sixPlayers()
     check(size(old) > 0 and left == 0, "the host dies and respawns: every old twin goes, on every PC")
     m:run(12)
     check(size(twinsOn(mh)) == size(old), "and the enemies get new ones")
+    -- The host's trip to a bell makes its world's enemies anew as its death does (442): the old twins go everywhere too,
+    -- and no rest is told for it.
+    local older = twinsOn(mh)
+    Session.tripped(mh)
+    m:run(1)
+    left = 0
+    for _, pc in ipairs({ mh, m.pcs[2], m.pcs[3] }) do
+        for id in pairs(twinsOn(pc)) do
+            left = left + (older[id] and 1 or 0)
+        end
+    end
+    check(size(older) > 0 and left == 0 and count(mh.sent, "^E R ") == 1,
+        "the host's trip to a bell: every old twin goes too, on every PC, with no rest told for it")
+    m:run(12)
+    check(size(twinsOn(mh)) == size(older), "and the enemies get new ones again")
     -- A guest rests at a bell: the host's world refreshes for it, and the other guests' copies of the old twins go now,
     -- not 20 s later beside the new ones.
     m:run(8)
@@ -19908,6 +20078,7 @@ return function(print_, scripts)
     localFight()
     localOptions()
     elsewhere()
+    aTripIsNoRest()
     travel()
     hatred()
     focus()

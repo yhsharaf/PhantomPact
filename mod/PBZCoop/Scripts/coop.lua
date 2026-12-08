@@ -4459,7 +4459,10 @@ return function(api)
     -- world again, or a mod's respawns) starts from nothing.
     -- whose: in a party, the guest whose rest it was. Only their fights end: one another player is in goes on, its bar and
     -- walls with it (a third player's bell rest took them down, and its B, told once, never put them back).
-    local function forgetDeaths(kind, elsewhere, whose)
+    -- quiet: a refresh nobody is told of (a host's trip, onLocalRest): what was handed over stays so. The guest's game
+    -- goes on running what it ran, and with this side's list of it emptied alone, an enemy both stood by was run by
+    -- both games, its "this game's again" never said.
+    local function forgetDeaths(kind, elsewhere, whose, quiet)
         -- (Only when this world's enemies came back. A rest elsewhere, or one during this player's own boss fight, left
         -- them dead here: wiped, the host never told them again (their bodies were marked told), not to anyone joining
         -- either, and a guest met them alive.)
@@ -4499,8 +4502,21 @@ return function(api)
             game.resetBosses()
         end
         game.forgetFocus()
-        handover.reset()
+        if not quiet then
+            handover.reset()
+        end
     end
+
+    -- Whether this player died lately: down now, or up again within DIED_LATELY_S. (The game's respawn step runs as its
+    -- player stands again: a tenth of a second after, on the bench's logs of real deaths.)
+    net.DIED_LATELY_S = 10.0
+    function net.diedLately()
+        return net.deadSince ~= nil or os.clock() - (net.upAt or -1e9) < net.DIED_LATELY_S
+    end
+    -- Host: how long after a trip of its own a guest's killing blow is a plain one (net.lateKill). Longer than a rest's
+    -- half second: the guest isn't told, and its copies stand at the old bodies' numbers till this world's lines of the
+    -- new ones reach them.
+    net.TRIP_KILLS_S = 2.0
 
     -- A death respawn refreshes the dying player's own world (the game does that, as in single-player).
     --   Host died: its world is everyone's truth, so the client's world refreshes too ("R death"): like the host
@@ -4509,7 +4525,8 @@ return function(api)
     --     the client's copies of what the host already killed are killed again, and a boss fight the host is
     --     still in is shown again (bar and fog walls).
     local restListeners = {}   -- name -> function(kind): a rest, here or the partner's (revive.lua): bell, death, sit (this
-                                -- player's own, or a partner's that rests them in a boss fight), partnersit (any partner's), gone
+                                -- player's own, or a partner's that rests them in a boss fight), partnersit (any partner's), gone,
+                                -- trip (this player's own: its world's enemies made anew with nobody dead or rested)
 
     local function restEvent(kind)
         for _, fn in pairs(restListeners) do
@@ -4526,13 +4543,28 @@ return function(api)
             return
         end
         net.unsettle()
+        -- A trip, not a death: the game runs its respawn step for a player it sets down at a bell alive as well (the
+        -- map's way to a bell, the way out of a Dragon Pillar's place), and that step alone was read as a death. A death is
+        -- one this game saw (net.diedLately). A trip makes this world's enemies anew and is nobody else's business: a
+        -- host's, told as its death, refreshed the guest's world by hand under them and ended their fight; anyone's,
+        -- told as the bell rest the step's second run read as (pbz.lua's hookRest), did the same to the other world
+        -- and wiped who had killed what in both. "When a teammate rings the bell to upgrade abilities while the other
+        -- player goes off to fight monsters ... all monsters get wiped out" (Nexus, 12-01, on 1.7.8); issue 21's log
+        -- has it at each of its three trips. Not in the game: no memory for a copy on the bench that day. 442.
+        local trip = kind == "death" and not net.diedLately()
         -- (A guest's own death refreshes only its own world: the host's enemies, and their twins, go on.)
         net.restRefreshes = isHost()
         -- (Every enemy of this world is made anew: none is one seen alive, whatever stood at its address. net.metDead.)
         net.livedAt, net.livedAs = {}, {}
-        restEvent(kind)
+        restEvent(trip and "trip" or kind)
         if kind == "death" and net.role == "client" then
-            log("You died and respawned: your world refreshed, the host's goes on. Enemies the host already killed stay dead.")
+            -- (A guest's trip is as its death here: this world's enemies are new ones, the host's kills put down again
+            -- as they load, and nothing told.)
+            if trip then
+                log("A trip: the game made your world's enemies anew, as it does at a respawn. The host's goes on. Enemies the host already killed stay dead.")
+            else
+                log("You died and respawned: your world refreshed, the host's goes on. Enemies the host already killed stay dead.")
+            end
             if net.clearDynSpawned then net.clearDynSpawned(true); if game.after then game.after(1.2, function() if net.clearDynSpawned and next(net.partnerBosses) == nil then net.clearDynSpawned(true) end end) end end
             handover.live = {}      -- (every enemy here is a new one: none is this game's own to run yet, handover.byHere)
             local again = 0
@@ -4603,7 +4635,9 @@ return function(api)
             end
             return
         end
-        if kind == "death" then
+        if trip then
+            log("A trip: the game made this world's enemies anew, as it does at a respawn. Not a rest: nothing is told, the other player's world and their fight go on.")
+        elseif kind == "death" then
             log("You died as host: enemies respawn in both worlds (the host's world is the shared one).")
         else
             log("Rested at a bell (enemies respawned): telling the other player.")
@@ -4611,15 +4645,24 @@ return function(api)
         -- (A guest's: the host's fight, or another guest's, goes on. Wiped with the rest, it was gone from this screen for
         -- good, as B is told once.)
         local still = {}
-        if isClient() or net.party then     -- (a party host's rest leaves a guest's fight going too)
+        -- (a party host's rest leaves a guest's fight going too; a host's trip, any fight of a partner's)
+        if isClient() or net.party or trip then
             for _, name in ipairs(net.stillFought()) do
                 still[name] = { p = net.partnerBosses[name], h = net.hostBosses[name], f = net.fightOf[name] }
             end
         end
-        forgetDeaths(kind)
+        forgetDeaths(kind, nil, nil, trip)
         for name, s in pairs(still) do
             net.partnerBosses[name], net.hostBosses[name], net.fightOf[name] = s.p, s.h, s.f
             net.pendingBosses[name] = true
+        end
+        if trip then
+            -- (This player is out of every fight they were in, a partner's they had walked into too, theirs to walk
+            -- into again; a partner's still on is shown again as its boss loads here. Their blows at the old bodies,
+            -- told late, aren't the new ones' deaths: net.lateKill, net.gapOld.)
+            net.killsFrom = link.now() + net.TRIP_KILLS_S
+            net.worldNew(nil)
+            return
         end
         net.killsFrom = link.now() + net.LINES_AFTER_S      -- (net.lateKill)
         net.worldNew(nil)

@@ -219,7 +219,24 @@ function Session.firstTouch(pc)
     Session.sit(pc)
 end
 
+-- A death's respawn: the game's respawn step, then its refresh. (A test that didn't play the death out has it noted
+-- here as the mod's own watch of its player would have, up again this moment: the step alone, nobody dead, is a trip's.)
 function Session.respawned(pc)
+    local net = pc.env.PBZ and pc.env.PBZ.net
+    if net and net.deadSince == nil then
+        net.upAt = pc.now
+    end
+    for _, fn in ipairs(pc.hooks["/Game/RenewalContent/Prototypes/Character/BP_RenewalPlayer.BP_RenewalPlayer_C:Respawn Refresh Monster"]) do
+        fn()
+    end
+    Session.bell(pc)
+end
+
+-- A trip of the game's own to a bell (the map's by a Traversal Talisman, the way out of a Dragon Pillar's place): the
+-- same respawn step with nobody dead, and the refresh run twice in that frame (a player's log of 1.7.8: two words of
+-- it in the same hundredth of a second, at each of three trips).
+function Session.tripped(pc)
+    Session.bell(pc)
     for _, fn in ipairs(pc.hooks["/Game/RenewalContent/Prototypes/Character/BP_RenewalPlayer.BP_RenewalPlayer_C:Respawn Refresh Monster"]) do
         fn()
     end

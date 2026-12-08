@@ -5479,11 +5479,16 @@ return function(api)
     -- mostly stay dead, at a bell too.) When it runs on one PC, the other PC runs its own, so both worlds do the same. The
     -- hook is registered once gameplay is up (the blueprint must be loaded first). The respawn step is hooked too, so onRest
     -- gets "death", or "bell" for a refresh with no death: nothing in the game does that, only a mod that adds respawns.
+    -- (The respawn step isn't a death's alone: the game runs it for a player it sets down at a bell alive as well, by
+    -- the map's way to a bell (a Traversal Talisman's) and the way out of a Dragon Pillar's place in a player's log,
+    -- and runs the refresh twice in that frame. Whether "death" was one is coop.lua's to say, which watches its
+    -- player: onLocalRest. One refresh, however many runs: 442.)
     local REFRESH_FN = "/Game/PBZContent/Blueprint/BP_GameMode_Build.BP_GameMode_Build_C:Refresh Monster"
     local RESPAWN_REFRESH_FN = "/Game/RenewalContent/Prototypes/Character/BP_RenewalPlayer.BP_RenewalPlayer_C:Respawn Refresh Monster"
     local RESPAWN_WINDOW_S = 3.0
     local restHooked, refreshing = false, false
     local respawnRefreshAt = nil
+    game.REST_WORD_S = 5.0      -- (a refresh's word comes half a second after it: one still owed after this long never will)
 
     function game.hookRest(onRest)
         if restHooked or not valid(StaticFindObject(REFRESH_FN)) then
@@ -5511,10 +5516,22 @@ return function(api)
                 -- Blueprint hooks run after their function, so the respawn step's hook (the caller) only runs
                 -- once Refresh Monster (the callee) is done: decide a moment later, when both have reported.
                 local at = os.clock()
+                -- (One refresh, one word of it. A trip to a bell runs this twice in a frame: each run had its own
+                -- word half a second on, the first "death", which took the respawn step's mark with it, the second
+                -- then "bell": "You died and respawned" and "Rested at a bell (enemies respawned): telling the
+                -- other player" in the same hundredth of a second, at each of a player's three trips, their health
+                -- whole throughout (issue 21's log, 1.7.8). The bell one refreshed the other player's world by hand
+                -- and wiped who had killed what, in both. A run while a word is still to come is that word's: a
+                -- time, not a flag, so a word that never came can't hold the next ones back.)
+                if game.restWordAt and at - game.restWordAt < game.REST_WORD_S then
+                    return
+                end
+                game.restWordAt = at
                 game.after(0.5, function()
                     local death = respawnRefreshAt ~= nil and math.abs(respawnRefreshAt - at) <= RESPAWN_WINDOW_S
                     respawnRefreshAt = nil
                     game.refreshedHere = nil
+                    game.restWordAt = nil
                     onRest(death and "death" or "bell")
                 end)
             end)
