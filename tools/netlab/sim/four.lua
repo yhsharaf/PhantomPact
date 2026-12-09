@@ -21493,6 +21493,10 @@ local function otherMods()
     f:run(2)
     check(h.env.PBZ.mods.result[0].extra == 5 and #g.env.PBZ.mods.list() == 48,
         "eight new lists in eight seconds: the host takes six that minute, the first one counted (" .. h.env.PBZ.mods.result[0].extra .. " of 8)")
+    -- (With two players a number before the word is made up: no second player comes of it, with a count of its own.)
+    h.env.PBZ.coop.handlers.MODS("7 1 1 1 p0123456789abcdef", 3)
+    check(h.env.PBZ.mods.theirs[3] == nil and h.env.PBZ.mods.result[3] == nil and h.env.PBZ.mods.result[0].extra == 5,
+        "with two players, marks under another player's number are the one partner's: one list more that minute, not taken")
     allErrors(f)
 
     -- More than two players: one line for them all, once each; who has what is in the log, by the player's number.
@@ -21651,12 +21655,116 @@ local function partnersSetup()
     -- The link drops and comes back: the setup comes again; nothing is logged or said a second time.
     g.cut = true
     b:run(10)
-    check(next(h.env.PBZ.mods.setups) == nil, "the link gone: the partner's setup is forgotten")
+    check(h.env.PBZ.mods.setups[0] == version .. " 498913272 3.0.1" and next(h.env.PBZ.mods.theirs) == nil,
+        "the link gone: the marks heard go with it, the partner's setup is kept")
     g.cut = false
     b:run(40)
     check(h.env.PBZ.mods.setups[0] == version .. " 498913272 3.0.1" and count(h.logs, "Setup of your partner") == 1
         and tips(h, TIP) == 1 and tips(g, TIP) == 1, "the link back: heard again, and neither logged nor told a second time")
     allErrors(b)
+
+    -- A partner in a loading screen: silent to this PC for seconds, while its own game, standing still, never saw the
+    -- link go and says nothing again. What it said before the load is still in this PC's next mark. (The read of 448:
+    -- forgotten with the link, it was gone for the rest of the session, as if the partner ran a version that says none.)
+    local function lastSnap(pc)
+        local last
+        for l in playLogOf(pc):gmatch("SNAP (setups: [^\n]*)\n") do
+            last = l
+        end
+        return last or ""
+    end
+    local function mark(s, pc)
+        pc.keys["F7"] = true
+        s:run(0.2)
+        pc.keys["F7"] = nil
+        s:run(0.2)
+    end
+    local HERE = "setups: here Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 3%.0%.1"
+    local THEIRS = "; your partner Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 4%.0%.0"
+    local l = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = Always\n", nil,
+        running({ NEW, NEW }, { { 3, 0, 1 }, { 4, 0, 0 } }))
+    l:run(40)
+    local lh, lg = l.pcs[1], l.pcs[2]
+    local said = count(lg.sent, "^E SETUP")
+    runStill(l, 8, { [lg] = true })
+    check(lh.env.PBZ.mods.setups[0] == version .. " 485600760 4.0.0" and next(lh.env.PBZ.mods.theirs) == nil,
+        "a partner eight seconds in a loading screen: the link went here (the marks heard with it), their setup is kept")
+    l:run(20)
+    mark(l, lh)
+    check(count(lg.sent, "^E SETUP") == said and lastSnap(lh):find("^" .. HERE .. THEIRS .. "$") ~= nil
+        and count(lh.logs, "Setup of your partner") == 1,
+        "they're back and say nothing again (their game never saw the link go): this PC's next mark has both setups all the same")
+    -- The partner's game freezes or falls: the mark made then is the one that needs their setup most.
+    runStill(l, 14, { [lg] = true })
+    mark(l, lh)
+    check(count(lh.logs, "Lost the other player %(nothing heard for 12") == 1 and lastSnap(lh):find("^" .. HERE .. THEIRS .. " %(gone now%)$") ~= nil,
+        "a partner not heard for twelve seconds (their game froze, or fell): a mark still says what they ran, as gone now")
+    l:run(20)
+    mark(l, lh)
+    check(lastSnap(lh):find("^" .. HERE .. THEIRS .. "$") ~= nil, "(heard again: named as before)")
+    -- Sync started anew on the partner's PC, in the same run of its game (Leave, then Join): its setup comes again, and
+    -- it hears this PC's again.
+    Session.command(lg, "netoff")
+    l:run(2)
+    Session.command(lg, "neton client")
+    l:run(30)
+    check(count(lg.sent, "^E SETUP") > said and lh.env.PBZ.mods.setups[0] == version .. " 485600760 4.0.0"
+        and lg.env.PBZ.mods.setups[0] == version .. " 485600760 3.0.1" and count(lh.logs, "Setup of your partner") == 2,
+        "sync started anew on the partner's PC: it says its setup again as the link comes up, hears this PC's again, and the log has it once more")
+    -- Started anew by a partner who says none (someone else there, on a version before 1.7.9 or with the check off):
+    -- what was said from that place before is theirs no more.
+    Session.command(lg, "mods off")
+    Session.command(lg, "netoff")
+    l:run(2)
+    Session.command(lg, "neton client")
+    l:run(30)
+    mark(l, lh)
+    mark(l, lg)
+    check(lh.env.PBZ.mods.setups[0] == nil and lastSnap(lh):find("^" .. HERE .. "$") ~= nil,
+        "sync started anew by a partner who says no setup: the one said from there before isn't shown as theirs")
+    check(lastSnap(lg):find("^setups: here Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 4%.0%.0$") ~= nil
+        and count(lg.logs, "Setup of your partner") == 2,
+        "and with the check off a PC's own mark still says what it runs itself, and nothing of its partner")
+    allErrors(l)
+
+    -- The partner starts sync anew while this PC is in a loading screen. The word is taken as this PC's game runs
+    -- again, before it has heard the partner anew: not linked that moment, nothing can be said. The tick says it as
+    -- the link stands. (From 1.7.7 with the marks: a player who joined during another's load never heard that one's.)
+    local r = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = Always\n", nil,
+        running({ NEW, NEW }, { { 3, 0, 1 }, { 4, 0, 0 } }))
+    r:run(40)
+    local rh, rg = r.pcs[1], r.pcs[2]
+    said = count(rg.sent, "^E SETUP")
+    local frame = 0
+    runStill(r, 8, { [rg] = true }, function()
+        frame = frame + 1
+        if frame == 120 then
+            Session.command(rh, "neton host")           -- (sync started anew on the host, two seconds into the guest's load)
+        end
+    end)
+    check(count(rg.inbox, "^S$") == 1 and rh.env.PBZ.mods.setups[0] == nil,
+        "(the host started sync anew during the guest's loading screen: its word waits for the guest's game, and what the guest said is the run before's)")
+    r:run(30)
+    mark(r, rh)
+    check(count(rg.sent, "^E SETUP") > said and rh.env.PBZ.mods.setups[0] == version .. " 485600760 4.0.0"
+        and rg.env.PBZ.mods.setups[0] == version .. " 485600760 3.0.1" and lastSnap(rh):find("^" .. HERE .. THEIRS .. "$") ~= nil,
+        "a partner's sync start that came during this PC's loading screen: this PC says its setup as its link stands again, and both have both")
+    -- The check turned off and on again in one session (the console's "mods off", "mods on"): what was heard before
+    -- is forgotten. That PC's partner isn't shown as known until it is heard again.
+    Session.command(rg, "mods off")
+    r:run(1)
+    Session.command(rg, "mods on")
+    r:run(2)
+    check(next(rg.env.PBZ.mods.setups) == nil
+        and rg.env.PBZ.mods.snap():find("^setups: here Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 4%.0%.0$") ~= nil,
+        "the check off and on again: what a partner said before is forgotten, and a mark names that PC alone")
+    -- Sync off on this PC: the one it played with is no partner now, and its mark says its own setup alone.
+    Session.command(rh, "netoff")
+    r:run(1)
+    mark(r, rh)
+    check(rh.env.PBZ.mods.setups[0] ~= nil and lastSnap(rh):find("^" .. HERE .. "$") ~= nil,
+        "sync turned off on this PC: a mark says what this PC runs, and names no partner")
+    allErrors(r)
     -- The next session, the same two updates: the log says it again, a player told before isn't told again. Another
     -- pair of updates is told.
     local told = h.files["mods_told.txt"]
@@ -21669,6 +21777,11 @@ local function partnersSetup()
     check(count(n.pcs[1].logs, "with " .. NO_LOADER .. warned("Steam build 26936481")) == 1 and tips(n.pcs[1], TIP) == 0
         and tips(n.pcs[2], TIP) == 1,
         "the next session: the log has it again, the player told before isn't told again, and one who wasn't is")
+    -- (A pair told in a session before doesn't use up this run's one tip: another update said after it is told.)
+    n.pcs[1].env.PBZ.coop.handlers.SETUP(version .. " " .. OLDER .. " 0.0.0", nil)
+    n:run(30)
+    check(tips(n.pcs[1], TIP) == 1 and select(2, (n.pcs[1].files["mods_told.txt"] or ""):gsub("\n", "\n")) == 2,
+        "a pair told before, then another update in the same run: that one is told, and kept beside the first")
     allErrors(n)
     local o = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, OLDER }, nil, function(pc, i)
         if i == 1 then
@@ -21736,6 +21849,37 @@ local function partnersSetup()
     check(h.env.PBZ.mods.setups[0] == "0.0.6 485600760 3.0.1" and count(h.logs, "Setup of your partner: Phantom Pact 0%.0%.%d on ") == 6,
         "the same setup ten times over is no news; then eight new ones at once from one player: six a minute are taken ("
         .. tostring(h.env.PBZ.mods.setups[0]) .. ")")
+    -- (With two players a number before the word is made up: no second player comes of it, with a count of its own.)
+    h.env.PBZ.coop.handlers.SETUP("0.1.1 485600760 3.0.1", 3)
+    check(h.env.PBZ.mods.setups[3] == nil and h.env.PBZ.mods.setups[0] == "0.0.6 485600760 3.0.1"
+        and count(h.logs, "Setup of [^\n]*Phantom Pact 0%.1%.1 on ") == 0,
+        "with two players a setup under another player's number is the one partner's: the seventh of that minute, not taken")
+    -- A partner that says another update of the game every few seconds: one tip a run of sync, and one mark kept,
+    -- not what was told of mods written over.
+    x:run(61)
+    for k = 1, 5 do
+        h.env.PBZ.coop.handlers.SETUP("0.2." .. k .. " " .. (100000000 + k) .. " 3.0.1", nil)
+    end
+    x:run(60)
+    check(count(h.logs, "Setup of your partner: Phantom Pact 0%.2%.%d on [^\n]*WARNING: that isn't") == 5 and tips(h, TIP) == 1
+        and select(2, (h.files["mods_told.txt"] or ""):gsub("\n", "\n")) == 1,
+        "five other updates said by one partner in a minute: each in the log, one tip a run of sync, one mark kept")
+    -- The bench's "mods forget": what was told is forgotten, and the next difference is told in this same run.
+    Session.command(h, "mods forget")
+    x:run(5)
+    h.env.PBZ.coop.handlers.SETUP("0.3.1 100000011 3.0.1", nil)
+    x:run(60)
+    check(tips(h, TIP) == 2 and select(2, (h.files["mods_told.txt"] or ""):gsub("\n", "\n")) == 1,
+        "'mods forget': the next difference is told again, in the same run of sync")
+    -- The next run of sync on this PC (the player's own Leave and Join): another partner, on another update, is told of.
+    Session.command(h, "netoff")
+    x:run(2)
+    Session.command(h, "neton host")
+    x:run(30)
+    h.env.PBZ.coop.handlers.SETUP("0.3.2 100000012 3.0.1", nil)
+    x:run(60)
+    check(tips(h, TIP) == 3 and select(2, (h.files["mods_told.txt"] or ""):gsub("\n", "\n")) == 2,
+        "sync started anew on this PC: an update that differs is told once more, and kept beside the one before")
     allErrors(x)
 
     -- Mods that differ too (three tips of their own): the tip about the game's updates comes after them, each with the
@@ -21794,6 +21938,33 @@ local function partnersSetup()
         and count(p.pcs[2].logs, "Setup of player 4 %(blue%): [^\n]*" .. NO_LOADER .. "%.$") == 1,
         "the others' logs: player 3 is an update behind, the rest are on this PC's")
     check(everyone(p, function(pc) return tips(pc, TIP) == 1 end), "and everyone is told once that the updates differ")
+    -- A place in the party started anew (the same player over, or someone else there): that place's setup alone goes.
+    -- The host over again, as a guest hears it: all of them go, its guests may come back in other places.
+    local ph, p2 = p.pcs[1].env.PBZ, p.pcs[2].env.PBZ
+    check(ph.mods.setups[2] ~= nil and ph.mods.setups[3] ~= nil and ph.mods.setups[4] ~= nil and p2.mods.setups[0] ~= nil
+        and p2.mods.setups[3] ~= nil and p2.mods.setups[4] ~= nil, "(a party's host has each guest's setup, a guest the host's and the other guests')")
+    ph.coop.handlers.S("", 3)
+    check(ph.mods.setups[3] == nil and ph.mods.setups[2] ~= nil and ph.mods.setups[4] ~= nil,
+        "a party's player 3 starts sync anew: what was said from that place goes, the other players' stays")
+    p2.coop.handlers.S("", nil)
+    check(next(p2.mods.setups) == nil, "the host over again, on a guest: every setup goes (its guests may come back in other places)")
+    -- Someone joins the party while player 4 is in a loading screen: the host's word of it (J) is taken as player 4's
+    -- game runs again, not linked that moment. Player 4 says its setup as its link stands.
+    local p4 = p.pcs[4]
+    local said4 = count(p4.sent, "^E SETUP")
+    runStill(p, 8, { [p4] = true })
+    p4.inbox[#p4.inbox + 1] = "J 3"
+    p:run(1)
+    check(count(p4.sent, "^E SETUP") == said4, "(a join told during player 4's loading screen: nothing can be said as its game runs again, not linked yet)")
+    p:run(20)
+    check(count(p4.sent, "^E SETUP") == said4 + 1, "and it says its setup once as its link stands again: the one who joined hears it ("
+        .. (count(p4.sent, "^E SETUP") - said4) .. ")")
+    -- One of a party not heard for twelve seconds: named as gone in the host's mark, the others as they were.
+    runStill(p, 14, { [p4] = true })
+    local snap = ph.mods.snap()
+    check(snap:find("; player 4 Phantom Pact " .. V .. " on Steam build 26936481 with " .. NO_LOADER .. " %(gone now%)$") ~= nil
+        and snap:find("; player 2 Phantom Pact " .. V .. " on Steam build 26936481 with " .. NO_LOADER .. "; ") ~= nil,
+        "a party's player 4 not heard for twelve seconds: the host's mark names that one as gone now, player 2 as before (" .. snap .. ")")
     allErrors(p)
 end
 
@@ -21860,6 +22031,29 @@ local function pausedWhileLinked()
     check(h.paused == true and net.unpauses == before, "with no partner linked, a pause stays: the game's own")
     h.paused = false
     allErrors(s)
+
+    -- A play log begun at the player's key (F7): its first STATE says what paused the game from the key on, not every
+    -- menu of the hour before it. (The read of 449: it counted them all, and five menus read as a storm of pauses.)
+    local k = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = On\n")
+    k:run(12)
+    local kh = k.pcs[1]
+    for _ = 1, 5 do
+        kh.paused = true
+        k:run(0.5)
+    end
+    kh.keys["F7"] = true
+    k:run(0.2)
+    kh.keys["F7"] = nil
+    k:run(0.2)
+    for _ = 1, 2 do
+        kh.paused = true
+        k:run(0.5)
+    end
+    k:run(22)
+    check(kh.env.PBZ.coop.net.unpauses == 7 and inPlayLog(kh) == 2,
+        "a play log begun by F7 after five pauses, with two more after it: its STATE lines say the two (" .. inPlayLog(kh) .. " of "
+        .. tostring(kh.env.PBZ.coop.net.unpauses) .. ")")
+    allErrors(k)
 end
 
 return function(print_, scripts)

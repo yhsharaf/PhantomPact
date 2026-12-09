@@ -6653,6 +6653,7 @@ return function(api)
         end
         net.role = role
         net.enabled = true
+        net.runs = (net.runs or 0) + 1      -- (mods.lua: what a run of sync heard of its partners is that run's)
         leaveParty()
         reopenFog()
         clearRemoteState()

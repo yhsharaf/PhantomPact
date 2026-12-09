@@ -31,7 +31,7 @@ return function(api)
     local net = coop.net
 
     local mods = { on = true, own = nil, incoming = {}, theirs = {}, result = {}, logged = {}, told = {}, news = {}, sent = 0,
-        heard = 0, fakes = {}, setups = {}, setupLogged = {}, setupNews = {} }
+        heard = 0, fakes = {}, setups = {}, setupNews = {} }
 
     local PAK = { pak = true, utoc = true, ucas = true }
     local MAX = 320                 -- marks sent at most, and taken from one partner
@@ -563,7 +563,7 @@ return function(api)
             or count > MAX then
             return
         end
-        local who = from or 0
+        local who = net.party and from or 0     -- (with two players there is one partner: see SETUP)
         local got = mods.incoming[who]
         if not got or got.id ~= id or got.parts ~= parts then
             got = { id = id, parts = parts, text = {}, n = 0 }
@@ -624,7 +624,10 @@ return function(api)
     local BUILDS_TIP = "the players here aren't all on the same update of the game. Update the game on every PC: co-op can "
         .. "go wrong between two updates."
     local function tellBuilds(own, theirs, tries)
-        if not (mods.on and net.enabled) then
+        -- (Once a run of sync, whatever comes: a partner who says another size every ten seconds is no tip a minute,
+        -- and doesn't write over what was told of mods, eight marks kept. The next run is the player's own doing, a
+        -- Leave and a Join: another partner, on another update, is told of.)
+        if not (mods.on and net.enabled) or mods.buildsTold then
             return
         end
         local mark = hash(string.format("builds/%.0f/%.0f", math.min(own, theirs), math.max(own, theirs)))
@@ -635,19 +638,44 @@ return function(api)
             api.game.after(3, function() tellBuilds(own, theirs, (tries or 0) + 1) end)   -- (no place for a tip in a load)
             return
         end
+        mods.buildsTold = true
         keepTold(mark)
         api.status.notify("builds", BUILDS_TIP, true)
+    end
+
+    -- What goes as a link goes: the marks heard, and what was made of them (the next partner is compared anew). Not a
+    -- setup: see sameRun.
+    local function forget()
+        mods.incoming, mods.theirs, mods.result = {}, {}, {}
+    end
+
+    -- A setup is kept through a silence. A player in a loading screen is silent to this PC for five seconds and more,
+    -- and its own game, standing still, never saw the link go: it says nothing again, and a setup forgotten here was
+    -- gone from this PC's play log for the rest of the session (the read of 448). What ends one: that player starting
+    -- sync anew (S: another game run, or in a party someone else in that place), and this PC starting it anew
+    -- (coop.lua's start counts its runs: what the run before heard was of its players, and whoever is linked now is
+    -- told again, at once or as the link comes up).
+    local run, wasLinked, nextCheck, owed = nil, false, 0, false
+    local function sameRun()
+        if run ~= net.runs then
+            run, wasLinked, owed = net.runs, false, false
+            forget()
+            mods.setups, mods.buildsTold = {}, nil
+        end
     end
 
     coop.handlers.SETUP = function(rest, from)
         if not mods.on then
             return
         end
+        sameRun()
         local version, size, loader = (rest or ""):match("^([%w%.%-]+) (%d+) (%d+%.%d+%.%d+)$")
         if not version or #version > 16 or #size > 12 or #loader > 14 then
             return
         end
-        local who = from or 0
+        -- (A player's number comes with an event in a party alone, the relay's own tag. With two players there is one
+        -- partner, whatever a line says of itself: a made-up tag is no second player, with a count of its own.)
+        local who = net.party and from or 0
         local text = version .. " " .. size .. " " .. loader
         if mods.setups[who] == text then
             return              -- (no news: it comes again at every link, and for everyone who joins)
@@ -670,11 +698,8 @@ return function(api)
             line = line .. " WARNING: that isn't this PC's update of the game (" .. buildName(own)
                 .. "). Co-op can go wrong between two updates: update the game on every PC."
         end
-        -- (Once as it stands: the link comes back after every long loading screen, and with it the same setup.)
-        if mods.setupLogged[who] ~= line then
-            mods.setupLogged[who] = line
-            log(line)
-        end
+        -- (Once for each time it is news: the same one again, at every link and for everyone who joins, never got here.)
+        log(line)
         if differ then
             if api.game and api.game.after then
                 api.game.after(TELL_AFTER_S + 3 * TIP_S, function() tellBuilds(own, theirs) end)
@@ -684,49 +709,69 @@ return function(api)
         end
     end
 
-    -- For the play log's mark (F7): what this PC runs, and each partner it has heard from.
+    -- For the play log's mark (F7): what this PC runs, and with sync on each partner that said what theirs does. One
+    -- this PC has stopped hearing (coop.lua's partnerGone: twelve seconds of nothing, or their sync turned off) is
+    -- still named, as gone: a mark made after a partner's game froze or fell is the one that needs their setup most.
+    -- (This PC's own goes into its own file whatever ModsCheck says: that setting is about what two PCs say to each
+    -- other.)
     function mods.snap()
-        if not mods.on then
-            return nil
-        end
         local out = {}
-        for who, text in pairs(mods.setups) do
-            out[#out + 1] = (who == 0 and "your partner " or ("player " .. tostring(who) .. " ")) .. setupSaid(text)
+        if mods.on and net.enabled then
+            sameRun()
+            for who, text in pairs(mods.setups) do
+                local p = who == 0 and net or (net.peers and net.peers[who])
+                out[#out + 1] = (who == 0 and "your partner " or ("player " .. tostring(who) .. " ")) .. setupSaid(text)
+                    .. ((p and p.partnerGone == true) and " (gone now)" or "")
+            end
         end
         table.sort(out)
         table.insert(out, 1, "setups: here " .. setupSaid(mods.setup()))
         return table.concat(out, "; ")
     end
 
-    -- Someone started sync anew, or joined a party: they know nothing of this PC's mods yet.
+    -- Someone started sync anew, or joined a party: they know nothing of this PC's mods yet. Said now if this PC is
+    -- linked, and by the tick as the link stands if it isn't: a word that came during this PC's own loading screen is
+    -- taken as its game runs again, before the partner is heard anew (coop.lua's tick: events, then the partner), and
+    -- the tick, which never saw that link go, said nothing either. (So from 1.7.7 with the marks: a player who joined
+    -- during another's load never heard that one's.)
+    local function sayAgain()
+        owed = not mods.send()
+    end
+    -- And what was said from their place before isn't theirs now: another run of their game, or in a party someone
+    -- else there. (The host over again, as a guest hears it with no number: its guests may come back in other places.)
+    -- Their own setup comes after this word, never before it: the relay says S as it first hears their new session.
     local syncStarted = coop.handlers.S
-    coop.handlers.S = function(...)
-        mods.send()
-        return syncStarted(...)
+    coop.handlers.S = function(rest, from, ...)
+        sameRun()
+        if net.party and from then
+            mods.setups[from] = nil
+        else
+            mods.setups = {}
+        end
+        sayAgain()
+        return syncStarted(rest, from, ...)
     end
     local joined = coop.handlers.J
     if joined then
         coop.handlers.J = function(...)
-            mods.send()
+            sameRun()
+            sayAgain()
             return joined(...)
         end
     end
 
-    local function forget()
-        mods.incoming, mods.theirs, mods.result, mods.setups = {}, {}, {}, {}
-    end
-
-    -- This PC's own link, as it comes up: told once to whoever is there. (And forgotten as it goes: the next partner is
-    -- told and compared anew.)
-    local wasLinked, nextCheck = false, 0
+    -- This PC's own link, as it comes up: told once to whoever is there. (And the marks forgotten as it goes: the next
+    -- partner is told and compared anew.)
     coop.extraTicks.mods = function()
         local at = os.clock()
         if at < nextCheck then
             return
         end
         nextCheck = at + CHECK_S
+        sameRun()
         local now = net.enabled and coop.linked() or false
-        if now and not wasLinked then
+        if now and (owed or not wasLinked) then
+            owed = false
             mods.send()
         elseif wasLinked and not now then
             forget()
@@ -747,6 +792,7 @@ return function(api)
                 mods.send()
             else
                 forget()
+                mods.setups = {}
             end
         elseif word == "fake" then
             local kind, name, size = rest:match("^([puj]) (%S+) (%d+)$")
@@ -761,7 +807,7 @@ return function(api)
                 mods.compare(who, their)
             end
         elseif word == "forget" then
-            mods.told = {}
+            mods.told, mods.buildsTold = {}, nil
             os.remove(toldFile())
             for _, r in pairs(mods.result) do
                 r.toldAs = nil

@@ -970,6 +970,8 @@ return function(api)
             end
             line("From here on, as it happens.")
             stateAt = os.clock()        -- (the first STATE is of the time recorded, not of the session)
+            -- (So with the game's pauses that co-op undid: an hour's menus before the key aren't a pause storm at it.)
+            play.unpausesSaid = api.coop and api.coop.net and api.coop.net.unpauses or 0
         end
         if file then
             loops()
