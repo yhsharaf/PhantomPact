@@ -237,6 +237,10 @@ game's own enemy numbers.
   switches with required items) do not occur in chapter 1 on Xigu and are untested for player 2; the mod's route
   would open one through player 2 with the shared backpack, but the "needs item" page would draw on player 1's half.
 - Two pads of the same kind through DS4Windows work; other pad setups may need the F4 panel.
+- The picture. Split screen makes the game draw two views at once, and the mod changes no graphics setting of the
+  game. Coloured dots, flicker or flickering hair in split screen were reported once (November 2026) and were not seen
+  on the test bench. It is what an upscaler or Frame Generation can look like with two views, so that is a guess, not
+  a finding: try Frame Generation off first, then another upscaling setting, one at a time.
 
 ## For developers
 
