@@ -448,14 +448,29 @@ return function(api)
         if net.pvp or net.arena then
             return
         end
+        -- (445: one search of every object a frame. A frame that has had one: this look comes back at the next turn.)
+        if game.maySearch and not game.maySearch() then
+            nextLook = now
+            return
+        end
+        local began = net.lookBegan and net.lookBegan()     -- (the play log's "longest look", coop.lua)
+        local looked = false
         if coop.isHost() then
+            looked = true
             pcall(hostLook, now)
         elseif dirty and taking(nil) then
+            looked = true
             local ok, err = pcall(take, now)
             if not ok then
                 dirty = false
                 once("take", "World layers: taking the host's picture failed (" .. tostring(err) .. ").")
             end
+        end
+        if looked and game.searched then
+            game.searched()         -- (this frame is taken, from the look's end)
+        end
+        if began and looked then
+            net.lookTook("layers", began)
         end
     end
 

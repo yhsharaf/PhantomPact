@@ -316,6 +316,10 @@ return function(api)
     local function maySearch()
         return not link or link.now() - searchedAt >= SEARCH_APART_S
     end
+    -- (For the looks made elsewhere, 445: coop.lua's slow watch marks the chests' and the stones' turn, blockers.lua
+    -- and layers.lua ask and mark for their own. The mark goes after a look: one that takes longer than
+    -- SEARCH_APART_S still leaves its frame to itself.)
+    game.maySearch, game.searched = maySearch, searched
 
     -- Enemy ids that are the same on both PCs. Runtime actor names are not (the same placed character was
     -- ..._2147476826 in one session and ..._2147477757 in the next), but enemies come from level-placed
@@ -2026,13 +2030,16 @@ return function(api)
             state.visible, state.address, state.nextLook = false, nil, 0
             return
         end
-        if now < state.nextLook then
+        -- (Not in a frame that searched every object already, 445: this look came on top of the chests' and the stones',
+        -- three searches in one frame. Asked again a tenth of a second on.)
+        if now < state.nextLook or not maySearch() then
             return
         end
         if now - state.nextLook > 2 then
             state.address = nil
         end
         local visible, w = state.onScreen()
+        searched()      -- (from the look's end)
         state.visible, state.nextLook = visible, now + (visible and 1 or 2)
         local ok, address = pcall(function()
             if w and not valid(w.CurrentFocusButton) and not game.localMoveRecent(2) then
@@ -8134,6 +8141,8 @@ return function(api)
             end
         end
         closedNear = closed
+        -- (A second search in this frame, the once a partner's pile is to go here: left so, it's one frame. The
+        -- frame is marked as taken by coop.lua's slow watch, after this: "searched" here is the piles a player searched.)
         if next(retiring) then
             for _, p in ipairs(FindAllOf(PILE_CLASS) or {}) do
                 local pile = valid(p) and p:GetFName():ToString()

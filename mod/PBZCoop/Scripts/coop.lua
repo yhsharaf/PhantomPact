@@ -6263,15 +6263,18 @@ return function(api)
                 end
             end
         end
-        -- (Never both in a frame: each looks through every actor of a kind.)
+        -- (Never two in a frame: each looks through every object there is for its kind, 1-3 ms on the bench and three
+        -- times that on a player's PC. The stones have a turn of their own since 445: with the chests' they were two
+        -- such searches in one frame every second, three with the pickup card's, a guest's log's longest step.)
+        local lookBegan, look = net.lookBegan(), nil
         if quiet or net.arena then
             -- (nothing: the searches wait; in a PvP match nothing of the world's is told)
         elseif game.watchPickups and now >= (slow.pickupsAt or 0) then
             if game.watchPickups(pawn, reportPickup) ~= false then
-                slow.pickupsAt = now + PICKUP_S
+                slow.pickupsAt, look = now + PICKUP_S, "pickups"
             end
         elseif game.watchChests and (now >= (slow.chestsAt or 0) or net.chestsSoon) then
-            slow.chestsAt, net.chestsSoon = now + PICKUP_S, nil
+            slow.chestsAt, net.chestsSoon, look = now + PICKUP_S, nil, "chests"
             game.guardFormations()
             game.hookGifts(sendGift)
             game.hookPiles(reportChest)
@@ -6279,18 +6282,22 @@ return function(api)
                 game.hookFlowers(net.reportFlower)
             end
             game.watchChests(pawn, reportChest, isHost() and offerChest or nil)
-            if game.watchStones then
-                game.watchStones(pawn, function(name, at, rot)
-                    log("Kicked " .. name .. " away: telling the other player where it lies.")
-                    sendEvent("KS", name, string.format("%.1f %.1f %.1f %.2f %.2f %.2f", at.X, at.Y, at.Z, rot.Pitch, rot.Yaw, rot.Roll))
-                end)
-            end
+        elseif game.watchStones and now >= (slow.stonesAt or 0) then
+            slow.stonesAt, look = now + PICKUP_S, "stones"
+            game.watchStones(pawn, function(name, at, rot)
+                log("Kicked " .. name .. " away: telling the other player where it lies.")
+                sendEvent("KS", name, string.format("%.1f %.1f %.1f %.2f %.2f %.2f", at.X, at.Y, at.Z, rot.Pitch, rot.Yaw, rot.Roll))
+            end)
         elseif game.watchFlowers and next(game.flowers.owed) ~= nil and (now >= (slow.flowersAt or 0) or net.flowersSoon) then
             -- (A Memory Flower another player picked: our copy gone once its petal is here, or as it loads. pbz.lua.)
             if game.watchFlowers(pawn) ~= false then
-                net.flowersSoon = nil
+                net.flowersSoon, look = nil, "flowers"
                 slow.flowersAt = now + (game.flowers.nextS or game.flowers.LOOK_S)
             end
+        end
+        if look then
+            game.searched()         -- (this frame is taken, from the look's end: the card's below waits, the modules' too)
+            net.lookTook(look, lookBegan)
         end
         if (#giftsWaiting > 0 or dustWaiting > 0) and not game.isDead(pawn) and not net.arena then
             takeGifts(pawn)
@@ -6300,7 +6307,9 @@ return function(api)
         if game.pickupShares and #game.pickupShares > 0 and not game.isDead(pawn) and not net.arena then
             game.pickupSharesDue(pawn)
         end
+        lookBegan = net.lookBegan()
         game.watchPickupCard(not quiet and cine == 0 and slow.hp > 0 and not net.arena and pawn or nil)
+        net.lookTook("card", lookBegan)
         if game.tipsWanted and not quiet and cine == 0 and not game.isDead(pawn) and not net.arena then
             game.showPickupTips(pawn)       -- (a card waiting from before isn't put up in a PvP match)
         end
@@ -6812,6 +6821,21 @@ return function(api)
         end
     end
 
+    -- For the play log, while it counts the stages (445): which of the looks that search every object there is took
+    -- longest since its last line, and how long. A guest's log (issue 21) had "its longest step watchSlowly, 11 ms"
+    -- second after second, and couldn't say which look that was. began: lookBegan's, nil while nothing is counted.
+    function net.lookBegan()
+        return net.profile and link.now() or nil
+    end
+    function net.lookTook(name, began)
+        if began then
+            local took = link.now() - began
+            if took > (net.lookWorst or 0) then
+                net.lookWorst, net.lookWorstName = took, name
+            end
+        end
+    end
+
     local ERROR_LOG_S = 2.0       -- a failing stage logs at most this often (it would otherwise spam 20x a second)
     local lastErrorLog = {}       -- stage -> os.clock() of its last logged error
 
@@ -6828,6 +6852,7 @@ return function(api)
             local p = profile[stage] or { n = 0, t = 0, max = 0 }
             profile[stage] = p
             p.n, p.t, p.max = p.n + 1, p.t + took, math.max(p.max, took)
+            net.frameCost = (net.frameCost or 0) + took     -- (this frame's stages together: tick's longFrame)
         end
         if not ok then
             local now = os.clock()
@@ -7643,10 +7668,19 @@ return function(api)
     -- One frame. What must look smooth runs every time; the rest takes turns, so no single frame pays for it all.
     local function tick()
         if not net.enabled then
+            net.frameCost = nil         -- (no frame of this loop's behind the next tick: its longFrame, below)
             return
         end
         local now = link.now()
         local gap = lastFrame and now - lastFrame or 0
+        -- (For the play log, while it counts the stages, 445: the longest frame since its last line, and what this
+        -- loop's stages took of it. The time from the last tick to this one is that frame's, the stages run at its
+        -- start the mod's part of it. A long frame the mod had little part in is the game's own. Not the first tick
+        -- after sync was off: that time was no frame.)
+        if net.profile and net.frameCost and gap > (net.longFrame or 0) then
+            net.longFrame, net.longFrameMod = gap, net.frameCost
+        end
+        net.frameCost = 0
         if gap > 0.5 then
             -- A stall (a load, a trip on the same map, the world streaming in): the world searches wait a while after it.
             -- And no "not in my world" (HAS) for UNSETTLED_S from when it runs again: the trip's own hook had started those

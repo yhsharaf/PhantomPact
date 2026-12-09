@@ -163,6 +163,11 @@ sent as `D`, host `K` killed the client copy).
 - In the prologue, kills pay no dust and drop nothing, whatever the enemy (bandit, scavenger and GuiChai checked):
   loot there comes from scripted encounters. The prologue also never starts a respawn: a real death shows no
   death widget, and the player stays down.
+- A search of every object (`FindAllOf`) takes 1 to 3 ms on the bench and several times that on a slower PC. The
+  looks that come round every second or so (pickups, chests, stones, the pickup card, chains, switches, world
+  layers) ask `game.maySearch()` first and call `game.searched()` after the look, so no frame has two of them
+  (445). A new look of that kind does the same. In the chests part of pbz.lua `searched` is a table (the piles
+  searched): call `game.searched()` there.
 
 ## PvP (`pvp.lua`, `PvP = On`)
 

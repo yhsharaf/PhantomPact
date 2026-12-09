@@ -45,6 +45,17 @@ return function(api)
         return st
     end
 
+    -- (One search of every object a frame, for the looks that come round every second or so, 445: pbz.lua's maySearch.
+    -- A look that finds the frame taken comes back at the next turn, 25 ms on.)
+    local function maySearch()
+        return not (api.game and api.game.maySearch) or api.game.maySearch()
+    end
+    local function searched()
+        if api.game and api.game.searched then
+            api.game.searched()
+        end
+    end
+
     local function all()
         return FindAllOf("BP_GameplayBlocker_Base_C") or {}
     end
@@ -91,7 +102,7 @@ return function(api)
     -- alone: nobody else on this map, so only what's owed is broken; the rest isn't looked at (one this player breaks
     -- meanwhile, still near them, goes out at the first look once a partner is here).
     local function watch(now, alone)
-        if now < lookAt then
+        if now < lookAt or not maySearch() then
             return
         end
         lookAt = now + LOOK_S
@@ -170,6 +181,7 @@ return function(api)
                     seen[name], brokenNow[name] = true, true
                 end
             end
+            searched()          -- (445: that was a search of every object; the looks after it in this frame wait)
         end
         for name in pairs(want) do
             if count(owed) < MAX_OWED then
@@ -519,15 +531,17 @@ return function(api)
         if alone and not owedHere() then
             return
         end
+        local began = net.lookBegan and net.lookBegan()     -- (the play log's "longest look", coop.lua)
         local okS, errS = pcall(function()
             if blockers.switchAt == nil then
                 blockers.switchAt = os.clock() + LOOK_S / 2     -- (half way between the blockers' looks)
             end
-            if os.clock() >= blockers.switchAt then
+            if os.clock() >= blockers.switchAt and maySearch() then
                 blockers.switchAt = os.clock() + LOOK_S
                 local pawn = coop.localPawn()
                 if valid(pawn) then
                     watchSwitches(pawn:K2_GetActorLocation(), alone)
+                    searched()          -- (from the look's end)
                     if not alone then
                         offerOpen(os.clock())
                     end
@@ -538,7 +552,18 @@ return function(api)
             blockers.lastError = errS
             log("blockers (switches): " .. tostring(errS))
         end
+        if began then
+            net.lookTook("switches", began)
+            began = net.lookBegan()
+        end
+        local was = lookAt
         local ok, err = pcall(watch, os.clock(), alone)
+        if lookAt ~= was then
+            searched()                  -- (it looked: this frame is taken, from the look's end)
+        end
+        if began then
+            net.lookTook("blockers", began)
+        end
         if not ok and err ~= blockers.lastError then
             blockers.lastError = err
             log("blockers: " .. tostring(err))

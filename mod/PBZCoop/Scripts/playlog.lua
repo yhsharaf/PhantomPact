@@ -3,8 +3,9 @@
 -- and fix them".) UE4SS.log is emptied at every start; this keeps the last sessions. In it:
 --   every line the mod says (main.lua's log passes each on), with the time of day and the seconds since the log began;
 --   UE4SS.log's own lines worth having, read on as it grows: UE4SS's version, the mods it starts, Lua errors;
---   STATE, every STATE_S: frames a second and the longest frame, the mod's own time on the game thread, where the
---     player is, their health, a scene, a fight, and the link;
+--   STATE, every STATE_S: frames a second and the longest frame, the mod's own time on the game thread (most in
+--     which stage, its longest step, its longest look, its part of the longest frame), where the player is, their
+--     health, a scene, a fight, and the link;
 --   PLAY, what changed in between: the map, down and up again, a scene by its name, a fight, the player's own boss
 --     fight by the boss's name with its health, the story's point, a frame that took HITCH_S or more;
 --   MARK, the player's own mark when something looks wrong: F7, or both sticks pressed in for MARK_HOLD_S;
@@ -483,13 +484,22 @@ return function(api)
                     end
                 end
                 if most then
-                    out[#out + 1] = string.format("the mod %.1f ms a second (most in %s, %.1f; its longest step %s, %.1f ms)",
-                        total * 1000 / span, most.name, most.t * 1000 / span, slow.name, slow.max * 1000)
+                    -- (coop.lua, 445. Of the looks that search every object there is, the chests' and the like: which
+                    -- took longest, and how long. And its tick: the longest frame it saw since the last line, and what
+                    -- its own stages took of it. Much of it: the mod made that frame long. Little: the game did, a
+                    -- load or its own work.)
+                    local look = (net.lookWorst or 0) > 0 and string.format("; its longest look %s, %.1f ms",
+                        tostring(net.lookWorstName), net.lookWorst * 1000) or ""
+                    local long = (net.longFrame or 0) > 0 and string.format("; %.1f ms of the longest frame's %.0f",
+                        (net.longFrameMod or 0) * 1000, net.longFrame * 1000) or ""
+                    out[#out + 1] = string.format("the mod %.1f ms a second (most in %s, %.1f; its longest step %s, %.1f ms%s%s)",
+                        total * 1000 / span, most.name, most.t * 1000 / span, slow.name, slow.max * 1000, look, long)
                 end
             end
             if profile ~= nil and profile == play.profile then
                 play.profile = {}
                 net.profile = play.profile      -- (counted anew from here)
+                net.longFrame, net.longFrameMod, net.lookWorst, net.lookWorstName = 0, 0, 0, nil
             end
         end
         out[#out + 1] = string.format("this log %.1f ms a second", own * 1000 / span)

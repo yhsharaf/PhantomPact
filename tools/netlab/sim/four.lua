@@ -15720,6 +15720,255 @@ local function aPlaceTheStoryChanges()
     allErrors(y)
 end
 
+-- 445. A guest's log (issue 21, on 1.7.8) had the mod's longest step at 11 ms second after second and up to 24.7: the
+-- slow watch, where the chests', the stones' and the pickup card's looks came in one frame, each a search of every
+-- object there is; the blockers' and the switches' looks cost as much. One such look a frame now, each leaving its frame
+-- taken for the others, and the play log says which look took longest and what the mod had of the longest frame.
+local function oneSearchAFrame()
+    part("the looks that search every object: one a frame, and the play log names the dear one")
+    local KINDS = { BP_Chest_C = "chests", BP_KickStone_C = "stones", W_pickupgear_C = "card", PBZPickupActor = "pickups",
+        BP_GameplayBlocker_Base_C = "blockers", PBZSwitchBase = "switches", DataLayerManager = "layers" }
+    local EVERY = { "pickups", "chests", "stones", "card", "blockers", "switches" }
+    local CHAIN = "BP_GameplayBlocker_Chain_C_UAID_445"
+    -- A PC's looks counted by frame: the most in one and what they were, how often each came, whether each left its
+    -- frame taken (asked at the frame's end), and a look made to take a while (costs: seconds, once).
+    local function counted(pc)
+        local find = pc.env.FindAllOf
+        local seen = { pc = pc, frame = 1, most = 0, by = {}, unmarked = {}, costs = {} }
+        pc.env.FindAllOf = function(class)
+            local kind = KINDS[class]
+            if kind then
+                if seen.at ~= seen.frame then
+                    seen.at, seen.names = seen.frame, {}
+                end
+                seen.names[#seen.names + 1] = kind
+                seen.by[kind] = (seen.by[kind] or 0) + 1
+                if #seen.names > seen.most then
+                    seen.most, seen.worst = #seen.names, table.concat(seen.names, " + ")
+                end
+                if seen.costs[kind] then
+                    pc.now = pc.now + seen.costs[kind]
+                    seen.costs[kind] = nil
+                end
+            end
+            return find(class)
+        end
+        return seen
+    end
+    local function watching(...)
+        local list = { ... }
+        return function()
+            for _, seen in ipairs(list) do
+                if seen.at == seen.frame and seen.pc.env.PBZ.game.maySearch() then
+                    seen.unmarked[#seen.unmarked + 1] = table.concat(seen.names, " + ")
+                end
+                seen.frame = seen.frame + 1
+            end
+        end
+    end
+    local function told(seen)
+        return tostring(seen.most) .. (seen.worst and " (" .. seen.worst .. ")" or "")
+    end
+    local function copy(t)
+        local out = {}
+        for k, v in pairs(t) do
+            out[k] = v
+        end
+        return out
+    end
+    -- Both worlds with a layer manager, a chain and a boulder (the chain near the guest).
+    local chains = {}
+    local function world(a, b)
+        for _, pc in ipairs({ a, b }) do
+            Fake.worldLayers(pc, { { "/Game/PBZContent/Maps/BeiQi/DataLayers/DL_Station_Well.DL_Station_Well", 2 } })
+            chains[pc] = Fake.blocker(pc, CHAIN, 900.0, 0.0, 100.0)
+            Fake.stone(pc, "BP_KickStone_C_UAID_445", 1200.0, 0.0, 100.0)
+        end
+    end
+
+    -- Half a minute of play: one of these looks in a frame at most, and each as often as before.
+    local s, h, g = pair("WorldLayers = On\n", world)
+    local hs, gs = counted(h), counted(g)
+    local each = watching(hs, gs)
+    s:run(30, each)
+    check(hs.most == 1 and gs.most == 1, "half a minute of play: never two of these looks in one frame (the host's most "
+        .. told(hs) .. ", the guest's " .. told(gs) .. ")")
+    local off = {}
+    for kind, range in pairs({ pickups = { 26, 31 }, chests = { 26, 31 }, stones = { 26, 31 }, card = { 13, 16 },
+        blockers = { 18, 21 }, switches = { 18, 21 } }) do
+        for _, seen in ipairs({ hs, gs }) do
+            local n = seen.by[kind] or 0
+            if n < range[1] or n > range[2] then
+                off[#off + 1] = seen.pc.id .. " " .. kind .. " " .. n
+            end
+        end
+    end
+    check(#off == 0, "and each comes as often as it did: the pickups, chests and stones every second, the card every two, "
+        .. "the chains and the switches every second and a half (" .. table.concat(off, ", ") .. ")")
+    check((hs.by.layers or 0) >= 8 and (hs.by.layers or 0) <= 11 and (gs.by.layers or 0) <= 2,
+        "the host's look at its world's layers every three seconds (" .. tostring(hs.by.layers) .. "), a guest's only at a picture told ("
+        .. tostring(gs.by.layers) .. ")")
+    check(#hs.unmarked == 0 and #gs.unmarked == 0, "each leaves its frame taken for the looks after it ("
+        .. table.concat(hs.unmarked, ", ") .. " / " .. table.concat(gs.unmarked, ", ") .. ")")
+
+    -- After a load the searches wait five seconds, and then every one of them is due at once: still one a frame,
+    -- whichever frame the wait ends in, each has its turn within a second, and none searched in the wait. At one of
+    -- the loads every look takes 40 ms, longer than the looks are kept apart: its frame is still its own.
+    local late, early, left = {}, {}, {}
+    for k = 0, 7 do
+        for _, pc in ipairs(s.pcs) do
+            pc.now = pc.now + 0.7               -- (a stall: a load, as coop.lua's tick takes it)
+        end
+        s:run(0.2, each)
+        for _, pc in ipairs(s.pcs) do
+            net(pc).quietUntil = net(pc).quietUntil + k / 60        -- (the wait ends a frame later each time)
+        end
+        local at = { [hs] = copy(hs.by), [gs] = copy(gs.by) }
+        s:run(4.6, each)
+        for _, seen in ipairs({ hs, gs }) do
+            for kind, n in pairs(seen.by) do
+                if n ~= (at[seen][kind] or 0) then
+                    early[#early + 1] = seen.pc.id .. " " .. kind
+                end
+            end
+            if k == 3 then
+                for _, kind in ipairs(EVERY) do
+                    seen.costs[kind] = 0.04
+                end
+            end
+        end
+        if k == 7 then
+            hs.costs.layers = 0.04          -- (at the last load: a look this long is made every 15 s from then on)
+        end
+        at = { [hs] = copy(hs.by), [gs] = copy(gs.by) }
+        s:run(1.6, each)
+        for _, seen in ipairs({ hs, gs }) do
+            for _, kind in ipairs(EVERY) do
+                if (seen.by[kind] or 0) == (at[seen][kind] or 0) then
+                    late[#late + 1] = seen.pc.id .. " " .. kind .. " at load " .. k
+                end
+            end
+            for kind in pairs(seen.costs) do
+                left[#left + 1] = seen.pc.id .. " " .. kind
+            end
+        end
+        if (hs.by.layers or 0) == (at[hs].layers or 0) then
+            late[#late + 1] = "pc1 layers at load " .. k
+        end
+    end
+    check(#early == 0, "in the wait after a load none of them searches (" .. table.concat(early, ", ") .. ")")
+    check(hs.most == 1 and gs.most == 1, "after a load every one is due at once: still one a frame, whichever frame the wait ends in "
+        .. "(the host's most " .. told(hs) .. ", the guest's " .. told(gs) .. ")")
+    check(#late == 0, "and each has had its turn within a second and a half of the wait's end (" .. table.concat(late, ", ") .. ")")
+    check(#left == 0 and #hs.unmarked == 0 and #gs.unmarked == 0,
+        "a look that takes 40 ms, longer than the looks are kept apart: its frame is taken from the look's end ("
+        .. table.concat(hs.unmarked, ", ") .. " / " .. table.concat(gs.unmarked, ", ") .. "; not made: " .. table.concat(left, ", ") .. ")")
+
+    -- A partner's word of a broken chain is a search of its own, in the frame it comes: that frame is taken too.
+    local before = hs.by.blockers or 0
+    Fake.put(chains[g], "bBroken", true)
+    s:run(2.5, each)
+    check(count(g.sent, "^E BLK " .. CHAIN .. "$") == 1 and field(chains[h], "bBroken") == true and (hs.by.blockers or 0) > before,
+        "(the guest's chain breaks: told, and broken in the host's world)")
+    check(hs.most == 1 and gs.most == 1 and #hs.unmarked == 0 and #gs.unmarked == 0,
+        "a partner's word of a broken chain, a search in the frame it comes: no look after it in that frame (the host's most "
+        .. told(hs) .. "; " .. table.concat(hs.unmarked, ", ") .. ")")
+    allErrors(s)
+
+    -- The play log's line on how the game stands: which look took longest, and the mod's part of the longest frame.
+    local p, ph, pg = pair("PlayLog = Always\nWorldLayers = On\n", world)
+    local phs, pgs = counted(ph), counted(pg)
+    for _, pc in ipairs(p.pcs) do
+        pc.env.PBZ.playlog.STATE_S = 4.0        -- (a line every four seconds: each of these looks comes in that)
+    end
+    local function states(pc)
+        local best
+        for name in pairs(pc.writing) do
+            if name:find("^playlog%-%d+%-%d+[%-%d]*%.txt$") and (not best or name > best) then
+                best = name
+            end
+        end
+        local out = {}
+        for line in (best and Fake.fileText(pc, best) or ""):gmatch("[^\n]+") do
+            if line:find("STATE %d+ frames a second") then
+                out[#out + 1] = line
+            end
+        end
+        return out
+    end
+    -- The next such line, from now.
+    local function nextState(pc)
+        local n = #states(pc)
+        for _ = 1, 60 do
+            p:run(0.25)
+            local now = states(pc)
+            if #now > n then
+                return now[#now]
+            end
+        end
+        return ""
+    end
+    local function mod(line)
+        return line:match("the mod [^|]*") or line
+    end
+    nextState(pg)
+    nextState(pg)                               -- (every four seconds from here)
+    local line = nextState(pg)
+    check(line:find("its longest step %a+, 0%.0 ms; 0%.0 ms of the longest frame's 17%)") ~= nil
+        and line:find("its longest look", 1, true) == nil,
+        "the play log's line with nothing dear: the mod's part of the longest frame, and no look named (" .. mod(line) .. ")")
+    pgs.costs.chests = 0.012
+    line = nextState(pg)
+    check(line:find("its longest step watchSlowly, 12.0 ms; its longest look chests, 12.0 ms; 12.0 ms of the longest frame's 29)", 1, true) ~= nil
+        and line:find("the longest 29 ms", 1, true) ~= nil,
+        "the chests' look takes 12 ms once: the line names it, and says the mod had 12 ms of the longest frame's 29 (" .. mod(line) .. ")")
+    line = nextState(pg)
+    check(line:find("its longest step %a+, 0%.0 ms; 0%.0 ms of the longest frame's 17%)") ~= nil
+        and line:find("its longest look", 1, true) == nil,
+        "the next line counts anew: no look named, the longest frame an ordinary one (" .. mod(line) .. ")")
+    for _, case in ipairs({ { "stones", 0.011, "watchSlowly", "11.0", "28" }, { "pickups", 0.01, "watchSlowly", "10.0", "27" },
+        { "card", 0.005, "watchSlowly", "5.0", "22" }, { "blockers", 0.009, "blockers", "9.0", "26" },
+        { "switches", 0.006, "blockers", "6.0", "23" } }) do
+        pgs.costs[case[1]] = case[2]
+        line = nextState(pg)
+        check(line:find("its longest step " .. case[3] .. ", " .. case[4] .. " ms; its longest look " .. case[1] .. ", " .. case[4]
+            .. " ms; " .. case[4] .. " ms of the longest frame's " .. case[5] .. ")", 1, true) ~= nil,
+            case[1] .. ": a look that takes " .. case[4] .. " ms once is named, with the mod's part of that frame (" .. mod(line) .. ")")
+    end
+    nextState(ph)
+    phs.costs.layers = 0.007
+    line = nextState(ph)
+    check(line:find("its longest step layers, 7.0 ms; its longest look layers, 7.0 ms; 7.0 ms of the longest frame's 24)", 1, true) ~= nil,
+        "the host's look at its world's layers takes 7 ms once: named in the host's log (" .. mod(line) .. ")")
+    -- A frame the game made long: the mod's part of it is said to be nothing.
+    nextState(pg)
+    for _, pc in ipairs(p.pcs) do
+        pc.now = pc.now + 0.2
+    end
+    line = nextState(pg)
+    check(line:find("; 0.0 ms of the longest frame's 217)", 1, true) ~= nil and line:find("the longest 217 ms", 1, true) ~= nil,
+        "a frame the game made long, 217 ms: the line says the mod had nothing of it (" .. mod(line) .. ")")
+    -- Sync turned off and on again: the time it was off is no frame.
+    local before = #states(pg)
+    Session.command(pg, "netoff")
+    p:run(3)
+    Session.command(pg, "neton client")
+    p:run(1)
+    for _ = 1, 3 do
+        nextState(pg)
+    end
+    local longest, lines = 0, 0
+    for i, told in ipairs(states(pg)) do        -- (every line since sync went off: the first after it too)
+        local ms = i > before and tonumber(told:match("of the longest frame's (%d+)%)"))
+        if ms then
+            longest, lines = math.max(longest, ms), lines + 1
+        end
+    end
+    check(lines >= 1 and longest < 100, "sync turned off for three seconds and on again: that time is no frame of the mod's ("
+        .. lines .. " lines, the longest frame told " .. longest .. " ms)")
+    allErrors(p)
+end
+
 local function lateJoiner()
     part("joining during a boss fight")
     local s = Session.new(SIM_SCRIPTS, { "Host", "Guest", "Guest", "Guest" }, true, ENEMIES)
@@ -19979,9 +20228,10 @@ local function thePlayLog()
     check(fps and fps >= 55 and fps <= 65 and has(text, "| map Map_Xigu at 0 0 ") and has(text, "| health 1000 of 1000")
         and has(text, "| co-op host, partners heard 1 of 1,") and has(text, "| relay "),
         "every ten seconds a line on how the game stands: frames a second (" .. tostring(fps) .. "), the map and the place, health, the link")
-    check(text:find("the mod [%d%.]+ ms a second %(most in %a+, [%d%.]+; its longest step %a+, [%d%.]+ ms%)") ~= nil
+    check(text:find("the mod [%d%.]+ ms a second %(most in %a+, [%d%.]+; its longest step %a+, [%d%.]+ ms; "
+            .. "[%d%.]+ ms of the longest frame's %d+%)") ~= nil
         and text:find("| this log [%d%.]+ ms a second |") ~= nil,
-        "with the mod's own time on the game thread, where most of it went, and what this log itself costs")
+        "with the mod's own time on the game thread, where most of it went, its part of the longest frame, and what this log itself costs")
     local guests = logOf(g)
     check(has(guests, "| co-op guest, partners heard 1 of 1,") and has(guests, "role=Guest"), "the guest's PC keeps its own")
     -- What changed in between.
@@ -20945,6 +21195,7 @@ return function(print_, scripts)
     aTripIsNoRest()
     aFightTheGameReset()
     aPlaceTheStoryChanges()
+    oneSearchAFrame()
     travel()
     hatred()
     focus()
