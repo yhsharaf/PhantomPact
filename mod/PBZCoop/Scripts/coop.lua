@@ -55,6 +55,10 @@
 --     since 1.7.9 (net.tellBack). The same:
 --       BACK <enemy>         guest -> host: the sender's save had the boss of the host's fight beaten, and its game
 --                            brought it back for that fight (said on the screen there, and on the host on this word)
+--     since 1.7.9 (story.lua): a new part of SCENE. A version before it reads "skip", "on" and "at" and leaves the rest:
+--       SCENE pt <scene> <row>   after SCENE on, from a world whose point of the story isn't its last row done: the
+--                            point (the last word of SCENE on stays the last row done, as those versions tell and
+--                            read it), for a partner whose own story may be past it
 --
 -- Roles: the host's world is the truth for enemies (positions, health, deaths); the client mirrors it and
 -- reports its own hits. Each side shows the other's player as a "ghost" Hun steered by movement input.

@@ -19735,13 +19735,74 @@ local function watchingTogether()
         local qstep, qbegun = boxes(q, "Seq014")
         Session.moveTo(qh, SPOT.X, SPOT.Y)
         q:run(3.4, qstep)
-        Fake.STORY_ROWS = keep
-        check(qbegun[qh] == true and count(qh.sent, "^E SCENE on Seq014 2000 0 %S+ %S+ 8$") == 1,
-            "(the host's scene, told with its point of the story: 8)")
+        check(qbegun[qh] == true and count(qh.sent, "^E SCENE on Seq014 2000 0 %S+ %S+ 8$") == 1
+            and count(qh.sent, "^E SCENE pt ") == 0,
+            "(the host's scene, told with its point of the story, 8, its last row done: one word, as before)")
         check(qbegun[qg] == true and count(qg.logs, "set down in the story's box for it") == 1
             and count(qg.logs, "story is past theirs") == 0,
             "a guest at the host's place in the story, one late side quest's row done besides, is set down for the host's scene")
         allErrors(q)
+
+        -- The teller's side of it. A build before 1.7.9 holds its own last row done against the scene's last word, so
+        -- that word stays the teller's last row done: told its point instead, a partner on 1.7.8 with the late row
+        -- done as well (two who play together have the same quests) was "past" every scene of a host on 1.7.9. The
+        -- point goes after it, for a partner on 1.7.9: SCENE pt, which the builds before pass over.
+        -- far(host's rows, whether it has the late row, guest's rows, a stand-in for the host's point as a build
+        -- before 1.7.9 says it, a word fed to the guest every tick from the host's telling on, and from whom).
+        local function far(hostTo, hostFar, guestTo, old, word, from)
+            local w, wh, wg = pair(nil, function(ph, pg)
+                ph.storyUpTo(hostTo)
+                if hostFar then
+                    ph.storyStep("Far-Book", "S2", 1)
+                end
+                pg.storyUpTo(guestTo)
+            end)
+            local wstep, wbegun = boxes(w, "Seq014")
+            if old then
+                wh.env.PBZ.story.point = function() return old, 5 end
+            end
+            Session.moveTo(wh, SPOT.X, SPOT.Y)
+            w:run(3.4, function()
+                wstep()
+                if word and count(wh.sent, "^E SCENE on Seq014 ") == 1 then
+                    wg.env.PBZ.coop.handlers.SCENE(word, from)
+                end
+            end)
+            allErrors(w)
+            return wh, wg, wbegun
+        end
+        local function down(pc, begun)
+            return begun[pc] == true and count(pc.logs, "set down in the story's box for it") == 1
+                and count(pc.logs, "story is past theirs") == 0
+        end
+        local function past(pc, begun, mine, theirs)
+            return not begun[pc] and count(pc.logs, "set down in the story's box") == 0
+                and count(pc.logs, "this world's story is past theirs %(" .. mine .. ", theirs " .. theirs .. "%)") == 1
+        end
+        local ah, ag, abegun = far(8, true, 8)
+        check(count(ah.sent, "^E SCENE on Seq014 2000 0 %S+ %S+ 44$") == 1,
+            "a host with that row done tells its scene with its last row done, 44: the word a build before 1.7.9 reads")
+        check(count(ah.sent, "^E SCENE pt Seq014 8$") == 1, "and its point of the story after it, 8, for a partner on 1.7.9")
+        check(down(ag, abegun), "a guest at that host's place in the story is set down for its scene")
+        local _, bg, bbegun = far(8, true, 10)
+        check(past(bg, bbegun, 10, 8),
+            "a guest whose story is past that host's is left: by the host's point, 8, not by its last row done")
+        local _, cg, cbegun = far(8, false, 10, 44)
+        check(down(cg, cbegun),
+            "told the last row alone, 44, by a host on a build before 1.7.9, the same guest goes by it, as before: set down")
+        local _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 8")
+        check(past(dg, dbegun, 10, 8), "(a point told after the scene, fed by hand, is taken)")
+        _, dg, dbegun = far(8, false, 10, 44, "pt Seq015 3")
+        check(down(dg, dbegun), "a point told of another scene isn't this scene's")
+        _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 3", 2)
+        check(down(dg, dbegun), "nor is one told by another partner than the scene's teller")
+        _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 3.5")
+        check(down(dg, dbegun), "nor one that isn't a whole number")
+        _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 -1")
+        check(down(dg, dbegun), "nor one below nought")
+        _, dg, dbegun = far(8, false, 10, 8, "pt Seq014 20")
+        check(past(dg, dbegun, 10, 8), "nor one further on than the last row told with the scene: a point never is")
+        Fake.STORY_ROWS = keep
     end
 
     -- A scene inside a boss fight, or a boss's fall, isn't told as one to come to; nor is a partner in a boss fight

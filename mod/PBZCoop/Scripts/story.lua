@@ -204,29 +204,32 @@ return function(api)
     -- and no further than the first long run of rows not done. The story isn't one line all the way. A side quest
     -- whose row stands late in the table can open early: two players' logs (11-20 and 11-26, both with the story
     -- done as far as row 232, the boss of Lujia village) have "三面魔偶读物1", row 580 of 659, done as well, and
-    -- none of the 119 rows between; the host of the second stood at 546 so, by one row of the Red House. By its last row
-    -- done alone such a world read as nearly through the story. A guest so "ahead" of its host was never set down
-    -- for the host's scenes (said three times in that log; each scene then began in its own world all the same)
-    -- and got none of the marks between; a host so far "ahead" gave a guest the marks of regions neither had
+    -- none of the 119 rows between; the host of the second stood at 546 so, by one row of the Red House. By its
+    -- last row done alone such a world read as nearly through the story. A guest so "ahead" of its host was never
+    -- set down for the host's scenes (said three times in that log; each scene then began in its own world all the
+    -- same) and got none of the marks between; a host so far "ahead" gave a guest the marks of regions neither had
     -- reached. Among the rows those saves had done in order, the longest run not done was 10. (456.)
+    -- With it, the last row done however far: what every build before 1.7.9 calls a world's point, tells and reads.
     local FAR_ROWS = 24             -- this many rows in a row not done: what's done past them is no place in the story
     local function frontOf(done)
-        local point, run = 0, 0
+        local point, last, run, far = 0, 0, 0, false
         for k, row in ipairs(rows.quests) do
             if not row.optional then
                 if not done[k] then
                     run = run + 1
-                elseif run >= FAR_ROWS then
-                    break
+                    far = far or run >= FAR_ROWS
                 else
-                    point, run = row.i, 0
+                    last = row.i
+                    if not far then
+                        point, run = row.i, 0
+                    end
                 end
             end
         end
-        return point
+        return point, last
     end
 
-    -- The quest rows a world has done (by their place among quest rows), and its point.
+    -- The quest rows a world has done (by their place among quest rows), its point, and its last row done.
     local function pointOf(states)
         local done = {}
         for k, row in ipairs(rows.quests) do
@@ -1039,7 +1042,8 @@ return function(api)
         PLAYS_ON_S = 2.0,               -- a scene ended with its sequence within this of where plain playing puts it: no skip
         stood = nil,                    -- where this player stood at the last look with no scene playing
         FELL_S = 15,                    -- a scene this soon after a boss's fall here is that fall's: not told
-        on = nil,                       -- a partner's scene as it began: { name, x, y, z, map, point, at }
+        on = nil,                       -- a partner's scene as it began: { name, x, y, z, map, point (the teller's
+                                        -- last row done), from, front (its point, where told: SCENE pt), at }
         at = {},                        -- and where each partner's was when last told: slot (0 the host's) -> { name, pos, at }
         joined = {}, played = {},       -- scene name -> true: this player was set down for it; this world played it
         heard = {}, began = {},         -- scene name -> when a partner's was told as begun; when this world's began
@@ -1131,12 +1135,25 @@ return function(api)
             end
             return
         end
-        -- (With the teller's point of the story, a number, or - where it has none read.)
+        -- (With the teller's last row of the story done, a number, or - where it has none read.)
         local on, x, y, z, map, point = rest:match("^on (%S+) (%S+) (%S+) (%S+) (%S+)%s*(%S*)$")
         x, y, z = tonumber(x), tonumber(y), tonumber(z)
         if on and x and y and z and math.abs(x) < 1e8 and math.abs(y) < 1e8 and math.abs(z) < 1e8 then
-            tog.on = { name = on, x = x, y = y, z = z, map = map, point = tonumber(point), at = os.clock() }
+            tog.on = { name = on, x = x, y = y, z = z, map = map, point = tonumber(point), from = from or 0,
+                at = os.clock() }
             tog.heard[on] = os.clock()
+            return
+        end
+        -- (And the teller's point, from a partner on 1.7.9 whose point isn't its last row done: of that scene, by
+        -- that teller, a whole number no further than the row told with the scene. Anything else is no point. 456.)
+        local of, front = rest:match("^pt (%S+) (%S+)$")
+        if of then
+            local s = tog.on
+            front = tonumber(front)
+            if s and s.name == of and s.from == (from or 0) and s.point and front and front >= 0 and front <= s.point
+                and front == math.floor(front) then
+                s.front = front
+            end
             return
         end
         local at, pos = rest:match("^at (%S+) (%S+)$")
@@ -1182,9 +1199,19 @@ return function(api)
                     or (net.fightingHere and valid(pawn) and net.fightingHere(pawn)) or fellLately(now))
                 local bells = bellPart(now, name)       -- (asked of every scene: a bell's is known by name from here)
                 if l and net and net.enabled and not net.pvp and not net.arena and not fight and not bells then
-                    local okP, point = pcall(story.point)
+                    -- (Its last word is this world's last row done, as every build before 1.7.9 tells it and reads
+                    -- it: such a partner holds its own last row against it. Told the point instead, a partner on
+                    -- 1.7.8 with a late row done, as this world has, was past it at every scene and never set down.
+                    -- The point itself, where it's another row, goes after it for a partner on 1.7.9: "pt", a part
+                    -- of SCENE the builds before pass over. 456.)
+                    local okP, point, _, _, last = pcall(story.point)
+                    point = okP and tonumber(point) or nil
+                    last = okP and tonumber(last) or point
                     coop.sendEvent("SCENE", "on", name, string.format("%.0f %.0f %.0f", l.X, l.Y, l.Z), mapWord(),
-                        okP and tonumber(point) and tostring(point) or "-")
+                        last and tostring(last) or "-")
+                    if point and point ~= last then
+                        coop.sendEvent("SCENE", "pt", name, tostring(point))
+                    end
                 end
                 tog.toldAt = now
             end
@@ -1304,12 +1331,14 @@ return function(api)
         end
         tog.on = nil                    -- (looked for once a scene: the boxes are a whole map's)
         -- (A world past the teller's point of the story has had that scene. A box can stay after its scene has played
-        -- (run101), and stood in again it played a second time.)
+        -- (run101), and stood in again it played a second time. The teller's point where it told one; else its last
+        -- row done, all a partner before 1.7.9 tells: no nearer than its point, so nobody is left for that.)
         local okP, mine = pcall(story.point)
         mine = okP and tonumber(mine) or nil
-        if s.point and mine and mine > s.point then
+        local told = s.front or s.point
+        if told and mine and mine > told then
             log(string.format("Your partner's scene %s began beside you: this world's story is past theirs (%d, theirs %d), nothing done.",
-                s.name, mine, s.point))
+                s.name, mine, told))
             return
         end
         local spot, boxes = game.storyBox(s.x, s.y, s.z, tog.BOX_CM)
@@ -1687,7 +1716,8 @@ return function(api)
         end
     end
 
-    -- For tests and the eval command. point(): this world's point as the host would tell it, read all at once.
+    -- For tests and the eval command. point(): this world's point as the host would tell it, read all at once; with
+    -- it how many quest rows are done, which, and the last one done however far (frontOf).
     function story.point()
         if not (readTable() and narrative()) then
             return nil
@@ -1702,8 +1732,8 @@ return function(api)
         if not states then
             return nil
         end
-        local done, point = pointOf(states)
-        return point, count(done), encode(done, #rows.quests)
+        local done, point, last = pointOf(states)
+        return point, count(done), encode(done, #rows.quests), last
     end
 
     -- plan(): the table rows a catch-up would apply now, in order, as one text.
