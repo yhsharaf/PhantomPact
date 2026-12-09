@@ -10141,6 +10141,7 @@ local function beatenInBoth()
     b:run(3)
     check(field(theirs, "dead") == true, "a boss the host has beaten and the guest's save hasn't: the guest's fight ends at once")
     check(field(spawnerOn(bg), "record") == false, "and it's beaten in the guest's world from then on")
+    check(net(bg).wroteAtFall["sp:boss"] == nil, "by the host's word of what it has beaten: no fall in a fight, nothing to take back later")
     check(next(bh.env.PBZ.net.foggedBosses) == nil and next(bh.env.PBZ.net.partnerBosses) == nil,
         "the host doesn't take up a fight that isn't there, walls and all")
     allErrors(b)
@@ -10179,8 +10180,8 @@ local function beatenInBoth()
         "beaten in the guest's world and not the host's: it's back on the guest's side for the host's fight")
     -- Said on both screens (451; issue 23: a host met a boss their partner had beaten, and nothing said why). The
     -- host's at once, the guest's a few seconds on, after the word of the fight itself.
-    local TOLD_G = "Status: you've beaten this boss, the host's game hasn't: it's back here for their fight%."
-    local TOLD_H = "Status: your partner has already beaten this boss: it's back in their game for your fight%."
+    local TOLD_G = "Status: this boss is beaten in your game, not in the host's: it's back here for this fight%."
+    local TOLD_H = "Status: this boss is beaten in your partner's game, not in yours: it's back there for your fight%."
     local HEARD_H = "A partner's save has sp:%w+ beaten and this one hasn't"
     check(count(rh.logs, TOLD_H) == 1 and count(rg.logs, TOLD_G) == 0,
         "the host is told at once that its partner had beaten this boss; the guest not yet, its bar has the word of the fight ("
@@ -10219,7 +10220,31 @@ local function beatenInBoth()
     check(count(og.logs, "is back for their fight") == 1 and count(og.logs, TOLD_G) == 0 and count(oh.logs, TOLD_H) == 1,
         "the host's fight over two seconds in: the guest isn't told of a fight that is no more; the host was, as it began ("
         .. count(og.logs, "is back for their fight") .. ", " .. count(og.logs, TOLD_G) .. ", " .. count(oh.logs, TOLD_H) .. ")")
+    -- Owed, then: the record is still turned, and the line is said at that fight's next start. The host had its own.
+    oh.hudLayout:RegisterBossHPBar(ob)
+    o:run(8)
+    check(count(og.logs, "is back for their fight") == 1 and count(og.logs, TOLD_G) == 1 and count(oh.logs, TOLD_H) == 1,
+        "the host in that fight again: the guest is told now, the line was owed; the host not a second time ("
+        .. count(og.logs, "is back for their fight") .. ", " .. count(og.logs, TOLD_G) .. ", " .. count(oh.logs, TOLD_H) .. ")")
+    oh.hudLayout:UnRegisterBossHPBar(ob)
+    o:run(70)
+    oh.hudLayout:RegisterBossHPBar(ob)
+    o:run(8)
+    check(count(og.logs, TOLD_G) == 1 and count(oh.logs, TOLD_H) == 1 and count(og.sent, "^E BACK ") == 2,
+        "and a third time, over a minute on: said already, nothing more on either screen ("
+        .. count(og.logs, TOLD_G) .. ", " .. count(oh.logs, TOLD_H) .. ", " .. count(og.sent, "^E BACK ") .. ")")
     allErrors(o)
+
+    -- A boss alive in both games: the guest's own, at the host's fight with no record turned. Nothing said.
+    local n, nh, ng = pair()
+    Session.moveTo(nh, 3000, 2800)
+    Session.moveTo(ng, 15000, 2700)
+    n:run(2)
+    nh.hudLayout:RegisterBossHPBar(Session.enemyOn(nh, "boss"))
+    n:run(8)
+    check(count(ng.logs, "is back for their fight") == 0 and count(ng.logs, TOLD_G) == 0 and count(nh.logs, HEARD_H) == 0
+        and count(ng.sent, "^E BACK ") == 0, "a boss alive in both games: nothing brought back, nothing said, no word sent")
+    allErrors(n)
 
     -- A boss the host's kill put down here, up again on the host 20 s on, its record here the game's own writing at
     -- the fall (no write of the mod's to take back): back for the fight, and no boss of this player's past.
@@ -10234,7 +10259,7 @@ local function beatenInBoth()
     Fake.put(ub, "dead", true)
     u:run(20)
     check(field(spawnerOn(ug), "record") == false and net(ug).killedAt["sp:boss"] ~= nil, "(the host's kill: beaten on the guest)")
-    ug.env.PBZ.game.wroteBeaten = {}
+    ug.env.PBZ.game.wroteBeaten, net(ug).wroteAtFall = {}, {}
     Fake.put(ub, "dead", false)
     Fake.setHealth(ub, 5000)
     uh.hudLayout:RegisterBossHPBar(ub)
@@ -10243,6 +10268,174 @@ local function beatenInBoth()
         "a boss the host's kill put down here, up again on the host: back here, and not called a boss of this player's past ("
         .. count(ug.logs, "is back for their fight") .. ", " .. count(ug.logs, TOLD_G) .. ", " .. count(uh.logs, HEARD_H) .. ")")
     allErrors(u)
+
+    -- The same fall, its record this game's own writing at the host's word (the common one): the host's world has the
+    -- boss alive again, so that fall was no win. Alive in the guest's save again as before the fight, not owed back,
+    -- and no boss "beaten in your game": a fight left after it doesn't leave the boss beaten there. By each of the
+    -- three ways the boss comes back: the loop that sees it alive in the host's lines (the fight's word unheard), the
+    -- fight's word (after a rest and a load here, which forget the host's kills), and a late arrival's.
+    for _, how in ipairs({ "loop", "word", "late" }) do
+        local v, vh, vg = pair()
+        Session.moveTo(vh, 3000, 2800)
+        Session.moveTo(vg, 3000, 2700)
+        v:run(2)
+        local vb = Session.enemyOn(vh, "boss")
+        vh.hudLayout:RegisterBossHPBar(vb)
+        v:run(3)
+        Fake.setHealth(vb, 0)
+        Fake.put(vb, "dead", true)
+        v:run(20)
+        check(field(spawnerOn(vg), "record") == false and net(vg).wroteAtFall["sp:boss"] == true,
+            "(" .. how .. ": the host's kill in a fight, beaten on the guest by this game's own writing)")
+        local vsp, vi = spawnerOn(vg), Session.indexOf(vg, "boss")
+        if how == "loop" then
+            vg.env.PBZ.coop.handlers.B = function() end
+        else
+            net(vg).hostKilled, net(vg).bossFell = {}, {}
+        end
+        if how == "late" then
+            table.remove(vg.spawners, vi)
+            Session.moveTo(vg, 15000, 2700)
+        end
+        Fake.put(vb, "dead", false)
+        Fake.setHealth(vb, 5000)
+        vh.hudLayout:RegisterBossHPBar(vb)
+        v:run(12)
+        if how == "late" then
+            table.insert(vg.spawners, vi, vsp)
+            Session.moveTo(vg, 3000, 2700)
+            v:run(8)
+        end
+        check(count(vg.logs, "Up again after its fall: sp:boss isn't beaten in this world after all") == 1
+            and count(vg.logs, "is back for their fight") == 1 and field(spawnerOn(vg), "record") == true
+            and net(vg).broughtBack["sp:boss"] == nil and net(vg).wroteAtFall["sp:boss"] == nil,
+            how .. ": up again on the host, the boss is alive in the guest's save again and nothing is owed back ("
+            .. count(vg.logs, "Up again after its fall: sp:boss isn't beaten in this world after all") .. ", "
+            .. count(vg.logs, "is back for their fight") .. ", " .. tostring(field(spawnerOn(vg), "record")) .. ", "
+            .. tostring(net(vg).broughtBack["sp:boss"]) .. ")")
+        check(count(vg.logs, TOLD_G) == 0 and count(vh.logs, HEARD_H) == 0 and count(vg.sent, "^E BACK ") == 0,
+            "and no boss beaten in the guest's game: nothing said on either screen (" .. count(vg.logs, TOLD_G) .. ", "
+            .. count(vh.logs, HEARD_H) .. ", " .. count(vg.sent, "^E BACK ") .. ")")
+        Session.command(vg, "netoff")
+        v:run(2)
+        check(field(spawnerOn(vg), "record") == true, "the fight left there, sync off: not beaten in the guest's save, as before the fight")
+        allErrors(v)
+    end
+
+    -- The other way round: beaten in the guest's save before the fight, back for it, the host's kill, and the boss up
+    -- again on the host. That record is the save's own, no fall's writing: owed back, beaten there again when the
+    -- fight is left.
+    local x, xh, xg = pair()
+    Fake.put(spawnerOn(xg), "record", false)
+    local xgone = Session.enemyOn(xg, "boss")
+    Fake.setHealth(xgone, 0)
+    Fake.put(xgone, "dead", true)
+    Session.moveTo(xh, 3000, 2800)
+    Session.moveTo(xg, 3000, 2700)
+    x:run(2)
+    local xb = Session.enemyOn(xh, "boss")
+    xh.hudLayout:RegisterBossHPBar(xb)
+    x:run(8)
+    Fake.setHealth(xb, 0)
+    Fake.put(xb, "dead", true)
+    x:run(20)
+    check(field(spawnerOn(xg), "record") == false and net(xg).wroteAtFall["sp:boss"] == nil,
+        "(beaten in the guest's save before the fight, back for it, the host's kill: beaten there again, and no fall's writing)")
+    Fake.put(xb, "dead", false)
+    Fake.setHealth(xb, 5000)
+    xh.hudLayout:RegisterBossHPBar(xb)
+    x:run(12)
+    check(count(xg.logs, "is back for their fight") == 2 and net(xg).broughtBack["sp:boss"] == true
+        and count(xg.logs, "Up again after its fall") == 0,
+        "up again on the host: back here again and owed back, that record is the save's own ("
+        .. count(xg.logs, "is back for their fight") .. ", " .. tostring(net(xg).broughtBack["sp:boss"]) .. ", "
+        .. count(xg.logs, "Up again after its fall") .. ")")
+    Session.command(xg, "netoff")
+    x:run(2)
+    check(field(spawnerOn(xg), "record") == false, "the fight left there, sync off: beaten in the guest's save again, as before the fight")
+    allErrors(x)
+
+    -- A fall's writing is of the link it was heard in. A new run of sync, and a host's world with that boss alive: it
+    -- is beaten in this game by then, the save's own. Back for the fight, and owed back when it is left.
+    local y, yh, yg = pair()
+    Session.moveTo(yh, 3000, 2800)
+    Session.moveTo(yg, 3000, 2700)
+    y:run(2)
+    local yb = Session.enemyOn(yh, "boss")
+    yh.hudLayout:RegisterBossHPBar(yb)
+    y:run(3)
+    Fake.setHealth(yb, 0)
+    Fake.put(yb, "dead", true)
+    y:run(20)
+    Session.command(yg, "netoff")
+    y:run(2)
+    check(field(spawnerOn(yg), "record") == false and net(yg).wroteAtFall["sp:boss"] == nil,
+        "(the host's kill, then sync off on the guest: beaten in its save, and the link's falls forgotten)")
+    Fake.put(yb, "dead", false)
+    Fake.setHealth(yb, 5000)
+    Session.command(yg, "neton client")
+    y:run(6)
+    yh.hudLayout:RegisterBossHPBar(yb)
+    y:run(12)
+    check(count(yg.logs, "is back for their fight") == 1 and net(yg).broughtBack["sp:boss"] == true
+        and count(yg.logs, "Up again after its fall") == 0,
+        "a new run of sync, the host's world with that boss alive: back for the fight, and owed back ("
+        .. count(yg.logs, "is back for their fight") .. ", " .. tostring(net(yg).broughtBack["sp:boss"]) .. ", "
+        .. count(yg.logs, "Up again after its fall") .. ")")
+    Session.command(yg, "netoff")
+    y:run(2)
+    check(field(spawnerOn(yg), "record") == false, "sync off again: beaten in the guest's save, as it was when that run began")
+    allErrors(y)
+
+    -- Nor is it of another world of the host's: the host loads another save while the guest stays linked, and what
+    -- fell in the world it had is beaten in this game for good.
+    local z, zh, zg = pair()
+    Session.moveTo(zh, 3000, 2800)
+    Session.moveTo(zg, 3000, 2700)
+    z:run(2)
+    local zb = Session.enemyOn(zh, "boss")
+    zh.hudLayout:RegisterBossHPBar(zb)
+    z:run(3)
+    Fake.setHealth(zb, 0)
+    Fake.put(zb, "dead", true)
+    z:run(20)
+    local flagged = net(zg).wroteAtFall["sp:boss"] == true
+    zg.env.PBZ.coop.handlers.Y("another world")
+    check(flagged and net(zg).wroteAtFall["sp:boss"] == nil and count(zg.logs, "The host loaded its world again") == 1,
+        "the host's word of another world loaded: the falls of the world it had are forgotten here")
+    allErrors(z)
+
+    -- Nor of another world of this player's own: a save loaded from the title screen has its own records.
+    local q, qh, qg = pair()
+    Session.moveTo(qh, 3000, 2800)
+    Session.moveTo(qg, 3000, 2700)
+    q:run(2)
+    local qb = Session.enemyOn(qh, "boss")
+    qh.hudLayout:RegisterBossHPBar(qb)
+    q:run(3)
+    Fake.setHealth(qb, 0)
+    Fake.put(qb, "dead", true)
+    q:run(20)
+    local had = net(qg).wroteAtFall["sp:boss"] == true
+    rawset(qg.pawn, "__alive", false)               -- (no body in the world: a load from the title, not a trip)
+    Session.loadMap(qg)
+    check(had and net(qg).wroteAtFall["sp:boss"] == nil,
+        "the guest loads a save from the title screen: the falls of the world it had are forgotten")
+    allErrors(q)
+
+    -- A one-time enemy that is no boss, killed by the host: beaten here too, and no fall of a boss's kept for it.
+    local e, eh, eg = pair()
+    Fake.put(eg.spawners[Session.indexOf(eg, "thug1")], "SetShouldNotSpawnAfterDead", true)
+    Session.moveTo(eh, 1500, 0)
+    Session.moveTo(eg, 1500, 100)
+    e:run(2)
+    local thug = Session.enemyOn(eh, "thug1")
+    Fake.setHealth(thug, 0)
+    Fake.put(thug, "dead", true)
+    e:run(3)
+    check(field(eg.spawners[Session.indexOf(eg, "thug1")], "record") == false and net(eg).wroteAtFall["sp:thug1"] == nil,
+        "a one-time enemy that is no boss: beaten on the guest at the host's kill, and nothing kept of it as a boss's fall")
+    allErrors(e)
 
     -- A boss of two phases, a spawner each, both beaten in the guest's save: each record is turned as its phase begins
     -- on the host, and it is said once a boss, not at each phase (over a minute apart: the bar's own limit is past).

@@ -75,10 +75,10 @@ return function(scriptDir)
         ["your partner is in a boss fight: press E at the black wall, or F3, to join."] = "队友正在首领战中:在黑色雾墙前按 E 或按 F3 即可加入。",
         ["the fight is taking long: you're free to move. F3 takes you to your partner."] = "战斗持续太久:你现在可以自由行动了。按 F3 前往队友身边。",
         ["your partner is in a boss fight: F3 takes you there, if you want to join."] = "队友正在首领战中:想加入的话按 F3 传送过去。",
-        ["you've beaten this boss, the host's game hasn't: it's back here for their fight."] =
-            "你已经击败过这个首领,但房主的游戏里还没有:为了房主的战斗,它回到了这里。",
-        ["your partner has already beaten this boss: it's back in their game for your fight."] =
-            "队友已经击败过这个首领:为了你的战斗,它回到了队友的游戏里。",
+        ["this boss is beaten in your game, not in the host's: it's back here for this fight."] =
+            "这个首领在你的游戏里已被击败,在房主的游戏里还没有:为了这场战斗,它回到了这里。",
+        ["this boss is beaten in your partner's game, not in yours: it's back there for your fight."] =
+            "这个首领在队友的游戏里已被击败,在你的游戏里还没有:为了你的战斗,它回到了队友的游戏里。",
         ["no ground past the wall here: try another part of it."] = "这里的雾墙后面没有落脚处:换一段墙试试。",
         ["your PC's clock and your partner's are over 2 minutes apart: set both to the right time."] = "你的电脑时间和队友的相差超过 2 分钟:请把两台电脑的时间都调准。",
         ["You're back on your feet."] = "你重新站起来了。",
