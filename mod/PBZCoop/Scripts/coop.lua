@@ -1162,6 +1162,13 @@ return function(api)
                 game.kill(actor)
             end
             dead = real or not boss or not game.killForReal
+            if not dead then
+                -- (Said, in the log: the guest's game ran this boss's death and its win and wrote it beaten there, and
+                -- this game's own stands with its record as it was. No line said so, in either log: two saves a boss
+                -- apart with nothing to show how they came to be. Issue 23.)
+                log("The other player's game killed " .. name .. "; this game won't let its own die now: it stands here, "
+                    .. "and this world's record of it is as it was.")
+            end
             paidThere = true        -- the guest's game ran that death itself, loot and all
         end
         if dead then

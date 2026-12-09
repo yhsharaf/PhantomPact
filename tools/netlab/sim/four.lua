@@ -831,6 +831,31 @@ local function guestRunsItsBoss()
         "the host's copy, held at its floor, dies by the game's own death")
     allErrors(t)
 
+    -- One the host's game won't let die now (between phases, or one its own script never started): not forced (193), and
+    -- the host's log says that it stands. Till 1.7.9 neither log had a line of it: the guest's save had the boss beaten,
+    -- the host's hadn't, and nothing showed how (issue 23).
+    local w = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, list)
+    local wh, wg = w.pcs[1], w.pcs[2]
+    w:run(4)
+    Session.moveTo(wh, 0, 0)
+    Session.moveTo(wg, 4000, 0)
+    w:run(3)
+    local standsH, fallsG = Session.enemyOn(wh, "boss"), Session.enemyOn(wg, "boss")
+    wg.hudLayout:RegisterBossHPBar(fallsG)
+    w:run(3)
+    Fake.put(standsH, "locked", true)
+    swing(wg, fallsG, 0)
+    Fake.put(fallsG, "dead", true)
+    w:run(3)
+    check(count(wg.sent, "^E GK sp:boss$") == 1 and field(standsH, "dead") ~= true,
+        "a boss the host's game won't let die now: the guest's kill of one its game ran isn't forced there")
+    check(count(wh.logs, "The other player's game killed sp:boss; this game won't let its own die now") == 1,
+        "and the host's log says that it stands, its record as it was")
+    w:run(20)
+    check(count(wh.logs, "The other player's game killed sp:boss") == 1 and field(standsH, "dead") ~= true,
+        "said once, and it stands on")
+    allErrors(w)
+
     -- The host's own fight is the host's game's, the guest in it or not: nothing goes over while its bar is up.
     local u = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, list)
     local uh, ug = u.pcs[1], u.pcs[2]
