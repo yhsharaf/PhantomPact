@@ -882,6 +882,22 @@ Fake.STORY_ROWS = {
     { "well-yes", "Well-Ask_3-A_开启任务", "True" },        -- (a choice: yes is 3-A, no would be 3-B)
 }
 
+-- The same table with more of the story after it: a mark, a road of thirty quest steps, and past them a mark and one
+-- side quest's row, a row that stands late in the table and can be done early (456: the real table's row 580).
+function Fake.storyRowsWithFarRow()
+    local with = {}
+    for i, r in ipairs(Fake.STORY_ROWS) do
+        with[i] = r
+    end
+    with[#with + 1] = { "road-gate", "", "False", tags = "road.gate" }
+    for n = 1, 30 do
+        with[#with + 1] = { "road-" .. n, "Road-" .. n .. "_1_开启任务", "False" }
+    end
+    with[#with + 1] = { "far-statue", "", "False", tags = "far.statue" }
+    with[#with + 1] = { "far-book", "Far-Book_S2_开启任务", "False" }
+    return with
+end
+
 function Fake.story(pc)
     local rows = Fake.STORY_ROWS
     pc.quests, pc.storyMarks, pc.storyApplied = {}, {}, {}

@@ -200,18 +200,41 @@ return function(api)
         return true
     end
 
-    -- The quest rows a world has done (by their place among quest rows), and its point: the last one done that isn't optional.
-    local function pointOf(states)
-        local done, point = {}, 0
+    -- A world's point, from the quest rows it has done: the last one done that isn't optional, in the table's order,
+    -- and no further than the first long run of rows not done. The story isn't one line all the way. A side quest
+    -- whose row stands late in the table can open early: two players' logs (11-20 and 11-26, both with the story
+    -- done as far as row 232, the boss of Lujia village) have "三面魔偶读物1", row 580 of 659, done as well, and
+    -- none of the 119 rows between; the host of the second stood at 546 so, by one row of the Red House. By its last row
+    -- done alone such a world read as nearly through the story. A guest so "ahead" of its host was never set down
+    -- for the host's scenes (said three times in that log; each scene then began in its own world all the same)
+    -- and got none of the marks between; a host so far "ahead" gave a guest the marks of regions neither had
+    -- reached. Among the rows those saves had done in order, the longest run not done was 10. (456.)
+    local FAR_ROWS = 24             -- this many rows in a row not done: what's done past them is no place in the story
+    local function frontOf(done)
+        local point, run = 0, 0
         for k, row in ipairs(rows.quests) do
-            if rowDone(states, row) then
-                done[k] = true
-                if not row.optional then
-                    point = row.i
+            if not row.optional then
+                if not done[k] then
+                    run = run + 1
+                elseif run >= FAR_ROWS then
+                    break
+                else
+                    point, run = row.i, 0
                 end
             end
         end
-        return done, point
+        return point
+    end
+
+    -- The quest rows a world has done (by their place among quest rows), and its point.
+    local function pointOf(states)
+        local done = {}
+        for k, row in ipairs(rows.quests) do
+            if rowDone(states, row) then
+                done[k] = true
+            end
+        end
+        return done, frontOf(done)
     end
 
     local function encode(done, n)
@@ -718,7 +741,10 @@ return function(api)
             host.at = os.clock()
             return
         end
-        host = { done = decode(hex, #rows.quests), point = tonumber(point), at = os.clock(), line = rest, check = true }
+        -- (Its point by the rows it tells, not by its word: an older host's word is its last row done, however far
+        -- off that one stands. 456.)
+        local theirs = decode(hex, #rows.quests)
+        host = { done = theirs, point = frontOf(theirs), at = os.clock(), line = rest, check = true }
     end
 
     -- A guest's own steps, for the host (GSTORY): when they change, and every TELL_S.

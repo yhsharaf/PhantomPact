@@ -10883,6 +10883,66 @@ local function followTheHost()
         "a step that didn't take at its first asking is asked again ten seconds on, and takes: no load waited for, and told with the rest ("
             .. tostring(told(xg)) .. " of " .. tostring(told(g)) .. " steps)")
     allErrors(x)
+
+    -- A side quest whose row stands late in the table, opened early, is no place in the story (456: two players' play
+    -- logs had the real table's row 580 of 659 done with nothing else past row 232, and the host of one stood at 546
+    -- so). The table here: the eleven rows, a mark, a road of thirty steps, a mark, the late row (44).
+    do
+        local keep = Fake.STORY_ROWS
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow()
+        -- The guest's world has the late row; the host is two steps down the road. By its last row done the guest
+        -- read as ahead of its host (44, the host's 14) and got none of the marks between.
+        local fa, fah, fag = pair(nil, function(ph, pg)
+            ph.storyUpTo(14)
+            pg.storyUpTo(8)
+            pg.storyStep("Far-Book", "S2", 1)
+        end)
+        fa:run(50)
+        check(fag.storyState("Main-Forest", "1") == 2 and fag.storyState("Road-2", "1") == 1,
+            "a guest whose world has one late side quest's row done still catches up with the host's steps")
+        check(fag.storyMarks["UI.VisibilityTag.Shop"] == true and fag.storyMarks["road.gate"] == true,
+            "and isn't taken for ahead of its host by that row: the marks and unlocks between the two come too")
+        check(not fag.storyMarks["far.statue"], "none past the host's place")
+        check(count(fah.logs, "Story: your point is row 14, ") == 1, "(the host's point: its second step down the road)")
+        allErrors(fa)
+        -- The other way: the host's world has the late row. By its last row done the host read as nearly through
+        -- the story, and a guest behind it was given every mark up to there: a shop, a gate and a statue neither
+        -- had reached.
+        local fb, fbh, fbg = pair(nil, function(ph, pg)
+            ph.storyUpTo(8)
+            ph.storyStep("Far-Book", "S2", 1)
+            ph.storyStep("Well-Ask", "3-A", 1)  -- (and an optional step past the shop's mark: no place in the story either)
+            pg.storyUpTo(3)
+        end)
+        fb:run(50)
+        check(count(fbh.logs, "Story: your point is row 8, ") == 1 and count(fbh.logs, "Story: your point is row 44, ") == 0,
+            "a host whose world has that row done tells its point by the story it has done in order, not by that row")
+        check(fbg.storyState("Main-Forest", "1") == 1 and fbg.storyState("Far-Book", "S2") == 1 and fbg.storyMarks["camp.arrived"] == true,
+            "a guest behind it takes the host's steps, the late one too, and the mark on the way to the host's place")
+        check(not fbg.storyMarks["UI.VisibilityTag.Shop"] and not fbg.storyMarks["road.gate"] and not fbg.storyMarks["far.statue"],
+            "and none of the marks past it: the host's world hasn't been there")
+        -- An older host tells its last row done as its point: a guest goes by the rows it tells, not by that word.
+        local line
+        for _, l in ipairs(fbh.sent) do
+            line = l:match("^E STORYPT (.+)$") or line
+        end
+        local n, sum, word, hex = (line or ""):match("^(%d+) (%d+) (%d+) (%x+)$")
+        fbg.env.PBZ.coop.handlers.STORYPT(string.format("%s %s 44 %s", tostring(n), tostring(sum), tostring(hex)))
+        check(word == "8" and (fbg.env.PBZ.story.plan() or ""):find("^host 8, here 8:") ~= nil,
+            "told 44 by an older host for the same rows, the guest still has the host at 8 (" .. tostring(fbg.env.PBZ.story.plan()) .. ")")
+        allErrors(fb)
+        -- Rows left out along the way are the story's order all the same: ten of the road not done, and the next
+        -- one done, is that far down the road.
+        local fc, fch = pair(nil, function(ph)
+            ph.storyUpTo(17)                    -- (the eleven, the mark, five steps down the road)
+            ph.storyStep("Road-16", "1", 1)     -- (row 28: ten steps left out before it)
+        end)
+        fc:run(25)
+        check(count(fch.logs, "Story: your point is row 28, ") == 1,
+            "ten steps in a row not done, then one done: the point is that one, as before")
+        allErrors(fc)
+        Fake.STORY_ROWS = keep
+    end
 end
 
 -- The flags a partner's doing raises in this world too (a player report on 1.7.1, Apprentice Healer: three herbs for
@@ -19661,6 +19721,28 @@ local function watchingTogether()
         uh.env.PBZ.story.point = function() return 24, 20 end
         ug.env.PBZ.story.point = function() return 30, 25 end
     end)
+    -- Not one whose world only has a late side quest's row done (456: a guest's play log of 11-26, "this world's
+    -- story is past theirs (580, theirs 231), nothing done" at three of the host's scenes, each of which then began
+    -- in the guest's own world): the two stand at the same place in the story, and the guest is set down.
+    do
+        local keep = Fake.STORY_ROWS
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow()
+        local q, qh, qg = pair(nil, function(ph, pg)
+            ph.storyUpTo(8)
+            pg.storyUpTo(8)
+            pg.storyStep("Far-Book", "S2", 1)
+        end)
+        local qstep, qbegun = boxes(q, "Seq014")
+        Session.moveTo(qh, SPOT.X, SPOT.Y)
+        q:run(3.4, qstep)
+        Fake.STORY_ROWS = keep
+        check(qbegun[qh] == true and count(qh.sent, "^E SCENE on Seq014 2000 0 %S+ %S+ 8$") == 1,
+            "(the host's scene, told with its point of the story: 8)")
+        check(qbegun[qg] == true and count(qg.logs, "set down in the story's box for it") == 1
+            and count(qg.logs, "story is past theirs") == 0,
+            "a guest at the host's place in the story, one late side quest's row done besides, is set down for the host's scene")
+        allErrors(q)
+    end
 
     -- A scene inside a boss fight, or a boss's fall, isn't told as one to come to; nor is a partner in a boss fight
     -- come for.
