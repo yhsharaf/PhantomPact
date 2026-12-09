@@ -44,6 +44,10 @@
 --                            and the boss is whole again (said on the screen there, and here on this word)
 --       FOUT <enemy>         from the game that runs this boss: its own player is past the arena's wall line while
 --                            the walls are down (the others are told their partner is)
+--     since 1.7.9, with WorldLayers = On (layers.lua, from pull request 25, by XxaymanXx). The same:
+--       DLAY <map> <state>:<layer path>;...   host -> guests: the story layers of its map that aren't as they start
+--                            (state 0 unloaded, 1 loaded, 2 activated), for a guest on that map to switch the same
+--       DLAYE <map> <n>      host -> guests: that was the whole picture, n layers (what isn't in it is as it starts)
 --
 -- Roles: the host's world is the truth for enemies (positions, health, deaths); the client mirrors it and
 -- reports its own hits. Each side shows the other's player as a "ghost" Hun steered by movement input.

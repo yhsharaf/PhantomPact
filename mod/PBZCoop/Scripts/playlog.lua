@@ -9,7 +9,8 @@
 --     fight by the boss's name with its health, the story's point, a frame that took HITCH_S or more;
 --   MARK, the player's own mark when something looks wrong: F7, or both sticks pressed in for MARK_HOLD_S;
 --   SNAP, at a mark and as the player goes down: the game's screens that are up, what the player's body is doing, and
---     (while co-op is on: the mod knows the enemies only then) the enemies near.
+--     (while co-op is on: the mod knows the enemies only then) the enemies near; with WorldLayers = On, the world's
+--     story layers that aren't as they start (layers.lua);
 -- The files are playlog-<date>-<time>.txt in the mod folder's logs folder (the mod folder itself where there's none: Lua
 -- can't make one), the newest KEEP kept (PlayLogKeep in PhantomPact.ini); a session goes on in a next file at
 -- PART_BYTES. No addresses and no names in it: an IP is written as its kind of network; a
@@ -672,11 +673,19 @@ return function(api)
         end)
         line(string.format("SNAP nearest enemy %s at %.0f m: %s", tostring(bestName), bestD / 100, table.concat(parts, ", ")))
     end
+    -- (layers.lua, with WorldLayers = On: this world's story layers, to hold against the other player's log.)
+    local function worldLayers()
+        local text = api.layers and api.layers.snap and api.layers.snap()
+        if text then
+            line("SNAP " .. text)
+        end
+    end
     local function snapshot()
         try("the screens", screensUp)
         try("the player's body", bodyNow)
         try("the enemies near", enemiesNear)
         try("the nearest enemy", nearestEnemyProbe)
+        try("the world's layers", worldLayers)
     end
 
     -- The story's point, by story.lua's own read of the game's quests (its point(): the mod's own turn at reading is put

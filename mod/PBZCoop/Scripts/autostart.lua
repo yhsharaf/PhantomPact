@@ -91,6 +91,9 @@ return function(api)
     if api.mapfog then
         api.mapfog.on = (settings.clearmapfog or "off"):lower() == "on"
     end
+    if api.layers then
+        api.layers.on = (settings.worldlayers or "off"):lower() == "on"     -- (WorldLayers: off unless asked for)
+    end
     if api.freetravel then
         api.freetravel.on = (settings.freebelltravel or "on"):lower() ~= "off"
     end

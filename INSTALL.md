@@ -199,6 +199,15 @@ You play in the host's world, so the host's story point counts for both of you:
   that scene it's skipped for the guest too.
 - **Chests the host opened** before you joined are opened for you too as you come by them, and give you what they
   hold, so you both have the same things. (`FollowHostStory = Off` leaves them to you.)
+- **A boss fight that starts over with nobody down:** the game ends a boss fight when its boss loses the players,
+  which happens when someone leaves its arena (some phases take the arena's walls down), and the boss gets all its
+  health back. That's the game, not the mod. When it happens the mod says so on the screen, and it warns you when
+  you're past the arena's edge while its walls are down: get back inside.
+- **Places the story changes** (`WorldLayers = On`, off unless you turn it on): when the story changes a place in the
+  host's world while you play together (the people at a post station, what stands in a village), the same place
+  changes in the guest's world too, once the guest is on that map and nothing is going on (no scene, no talk, no boss
+  fight of their own). Both of you need `WorldLayers = On` in `PhantomPact.ini`. It's new in 1.7.9 (by XxaymanXx) and
+  not much played yet, so it starts off; without it a place can look different on your two screens after a story step.
 
 Each of you sees the other in the clothes they're wearing, outfit, hat and face, and changes show at once.
 

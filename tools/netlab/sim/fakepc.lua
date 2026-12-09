@@ -534,6 +534,86 @@ function Fake.fogRing(pc, pts, z)
     return wall
 end
 
+-- This world's story layers (layers.lua): its data layer manager, and for each layer an instance with its asset.
+-- list: { { path, init, state, runtime = false, parent = <path> } ... }; the state is init where none is given. A switch
+-- by the game's calls goes down to a layer's children, as its recursive calls do. What was switched, and by which call,
+-- is in pc.layerSets; every call made, switched or not, is counted in pc.layerCalls, and every time the list of layers
+-- is asked for in pc.layerScans. pc.noModeLayers: the game mode
+-- hasn't the call; pc.modeLayersDeaf: it has, and it switches nothing; pc.layersStuck: no call switches anything.
+function Fake.worldLayers(pc, list)
+    local m = object(pc, "DataLayerManager")
+    local insts = {}
+    pc.layerSets, pc.layerCalls = pc.layerSets or {}, pc.layerCalls or 0
+    for _, l in ipairs(list) do
+        local asset = object(pc, "DataLayerAsset")
+        defs(pc, asset, { GetFullName = function() return "DataLayerAsset " .. l[1] end })
+        local inst = object(pc, "DataLayerInstance", { state = l[3] or l[2] })
+        defs(pc, inst, {
+            IsRuntime = function() return l.runtime ~= false end,
+            GetInitialRuntimeState = function() return l[2] end,
+            GetAsset = function() return asset end,
+        })
+        insts[#insts + 1] = { path = l[1], parent = l.parent, inst = inst, asset = asset }
+    end
+    local function of(asset)
+        for _, e in ipairs(insts) do
+            if e.asset == asset then
+                return e
+            end
+        end
+    end
+    local function switch(asset, state, way)
+        pc.layerCalls = pc.layerCalls + 1
+        local e = of(asset)
+        if not e or pc.layersStuck then
+            return
+        end
+        put(e.inst, "state", state)
+        pc.layerSets[#pc.layerSets + 1] = { path = e.path, state = state, way = way }
+        for _, c in ipairs(insts) do
+            if c.parent == e.path then
+                put(c.inst, "state", state)
+            end
+        end
+    end
+    defs(pc, m, {
+        GetFullName = function() return "DataLayerManager /Game/Maps/World.World:PersistentLevel.DataLayerManager" end,
+        GetDataLayerInstances = function()
+            pc.layerScans = (pc.layerScans or 0) + 1
+            local out = {}
+            for i, e in ipairs(insts) do
+                out[i] = { get = function() return e.inst end }
+            end
+            return out
+        end,
+        GetDataLayerInstanceRuntimeState = function(_, inst) return rawget(inst, "__fields").state end,
+        GetDataLayerInstanceFromAsset = function(_, asset)
+            local e = of(asset)
+            return e and e.inst or nil
+        end,
+        SetDataLayerRuntimeState = function(_, asset, state) switch(asset, state, "manager") end,
+    })
+    pc.layerManager, pc.layerList, pc.layerSwitch = m, insts, switch
+    return m
+end
+
+-- A layer's state in this world (nil: no such layer), and the game's own hand on it: its story switching it.
+function Fake.layerState(pc, path)
+    for _, e in ipairs(pc.layerList or {}) do
+        if e.path == path then
+            return rawget(e.inst, "__fields").state
+        end
+    end
+end
+
+function Fake.setLayer(pc, path, state)
+    for _, e in ipairs(pc.layerList or {}) do
+        if e.path == path then
+            put(e.inst, "state", state)
+        end
+    end
+end
+
 -- An ability of an actor running or not, as the game's list of them has it.
 function Fake.running(pc, actor, class, active)
     local asc = pc.env.StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary"):GetAbilitySystemComponent(actor)
@@ -1899,6 +1979,17 @@ function Fake.new(id, scripts, ini, link)
         put(pawn, "Controller", controller)
     end
     local mode = object(pc, "GameMode")
+    -- (layers.lua: the game's own switch of a story layer, down to the layers under it.)
+    put(mode, "SetDataLayerAssetStateRecursive", function(_, asset, state)
+        if pc.noModeLayers then
+            error("the game mode has no such call")
+        end
+        if pc.layerSwitch and not pc.modeLayersDeaf then
+            pc.layerSwitch(asset, state, "mode")
+        elseif pc.layerSwitch then
+            pc.layerCalls = pc.layerCalls + 1
+        end
+    end)
     put(mode, "Refresh Monster", function()
         record(pc, "GameMode", "Refresh Monster")
         Fake.refreshMonsters(pc)
@@ -2786,6 +2877,8 @@ function Fake.new(id, scripts, ini, link)
             return pc.stones or {}
         elseif class == "BP_FogDoor_C" then
             return pc.fogWalls or {}
+        elseif class == "DataLayerManager" then
+            return pc.layerManager and { pc.layerManager } or nil
         elseif class == "WB_MapNew_C" then
             return { mapScreen }
         elseif class == "PBZInteractComponent" then

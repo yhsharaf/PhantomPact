@@ -15282,6 +15282,444 @@ local function aFightTheGameReset()
     allErrors(v)
 end
 
+-- 444 (issue 22): with WorldLayers = On, a place the story changes in the host's world changes in a guest's world too
+-- (layers.lua, from pull request 25 by XxaymanXx): the post station whose people the host saw infected and the guest well.
+local function aPlaceTheStoryChanges()
+    part("a place the story changes, the same in both worlds (WorldLayers)")
+    local function asset(n)
+        return "/Game/PBZContent/Maps/BeiQi/DataLayers/" .. n .. "." .. n
+    end
+    local WELL, SICK, GATE = asset("DL_Station_Well"), asset("DL_Station_Infected"), asset("DL_Village_Gate")
+    local FAR, EDIT, NEW = asset("DL_YuanJing_Hills"), asset("DL_Editor_Notes"), asset("DL_Next_Version")
+    -- The map as a new game has it: the station's people well (activated), the infected ones not there, a gate loaded;
+    -- distant scenery, and a layer that isn't a runtime one.
+    local function world(pc, more)
+        local list = { { WELL, 2 }, { SICK, 0 }, { GATE, 1 }, { FAR, 0 }, { EDIT, 0, runtime = false } }
+        for _, l in ipairs(more or {}) do
+            list[#list + 1] = l
+        end
+        return Fake.worldLayers(pc, list)
+    end
+    local function both(a, b)
+        world(a)
+        world(b)
+    end
+    local function ly(pc)
+        return pc.env.PBZ.layers
+    end
+    local function st(pc, path)
+        return Fake.layerState(pc, path)
+    end
+    local function pieces(pc)
+        return count(pc.sent, "^E DLAY ")
+    end
+    local function ends(pc, n)
+        return count(pc.sent, "^E DLAYE %S+ " .. (n or "%d+") .. "$")
+    end
+    local function mapOf(pc)
+        return pc.env.PBZ.game.mapName(pc.pawn)
+    end
+    -- The host's talk with the old man: the station's people turn, in the host's world.
+    local function turn(pc)
+        Fake.setLayer(pc, WELL, 0)
+        Fake.setLayer(pc, SICK, 2)
+    end
+    local ON = "WorldLayers = On\n"
+
+    -- Off unless the ini turns it on: nothing told, nothing taken.
+    local s, h, g = pair(nil, both)
+    check(ly(h).on == false and ly(g).on == false and ly(h).snap() == nil, "(WorldLayers is off unless PhantomPact.ini turns it on)")
+    turn(h)
+    s:run(40)
+    check(pieces(h) == 0 and ends(h) == 0 and st(g, SICK) == 0 and st(g, WELL) == 2,
+        "off: the host tells nothing of its world's layers, and the guest's world stays its own")
+    ly(h).on = true
+    s:run(40)
+    check(pieces(h) >= 1 and st(g, SICK) == 0 and g.layerCalls == 0,
+        "on for the host alone: told, and a guest who has it off takes nothing")
+    allErrors(s)
+    local s2, h2, g2 = pair(nil, both)
+    ly(g2).on = true
+    turn(h2)
+    s2:run(40)
+    check(pieces(h2) == 0 and ends(h2) == 0 and st(g2, SICK) == 0, "on for the guest alone: a host who has it off tells nothing")
+    allErrors(s2)
+
+    -- The report's: the host's story turns the station's people, and the guest stands in the same place.
+    local t, th, tg = pair(ON, both)
+    t:run(8)
+    check(ly(th).on and ly(tg).on and pieces(th) == 0 and ends(th, 0) >= 1 and tg.layerCalls == 0,
+        "a world as it starts: its picture is empty, and nothing is switched")
+    check(count(th.logs, "World layers: 3 layers on this map %(Map_Xigu%), a look at them took") == 1,
+        "(the host's log says how many layers the map has and what a look at them costs, once)")
+    turn(th)
+    t:run(8)
+    check(st(tg, SICK) == 2 and st(tg, WELL) == 0,
+        "the host's story changes a place: the same layers are switched in the guest's world")
+    check(#tg.layerSets == 2 and tg.layerSets[1].way == "mode" and tg.layerSets[2].way == "mode" and tg.layerCalls == 2,
+        "by the game's own call, once each")
+    check(count(tg.logs, "World layers: DL_Station_Infected activated here, as in the host's world") == 1
+        and count(tg.logs, "World layers: DL_Station_Well unloaded here, as in the host's world") == 1
+        and count(th.logs, "World layers: 2 of this map's %(Map_Xigu%) not as they start, told to the other player") == 1,
+        "and said in both logs")
+    check(st(tg, GATE) == 1 and ly(tg).applied == 2, "a layer the host has as it starts is left as it is")
+    local tellings, scans = ends(th, 2), tg.layerScans
+    t:run(70)
+    check(tg.layerCalls == 2 and ly(tg).applied == 2 and ends(th, 2) - tellings >= 2 and ends(th, 2) - tellings <= 3,
+        "told again every half minute, and nothing is switched twice")
+    check(tg.layerScans == scans, "a picture taken already isn't gone through again at each telling")
+    Fake.setLayer(th, FAR, 2)
+    Fake.setLayer(th, EDIT, 2)
+    t:run(10)
+    check(count(th.sent, "YuanJing") == 0 and count(th.sent, "DL_Editor") == 0 and st(tg, FAR) == 0 and st(tg, EDIT) == 0,
+        "distant scenery, and a layer that isn't a runtime one: not told")
+    check(ly(th).snap() == "world layers (Map_Xigu): 2 of 3 not as they start: DL_Station_Infected=2 DL_Station_Well=0"
+        and ly(tg).snap() == "world layers (Map_Xigu): 2 of 3 not as they start: DL_Station_Infected=2 DL_Station_Well=0;"
+            .. " 2 taken from the host", "what a mark in the play log says of each world's layers")
+    -- The host's world decides: a layer taken from it that the guest's own game switches back is switched again.
+    Fake.setLayer(tg, SICK, 0)
+    t:run(150)
+    check(st(tg, SICK) == 2 and tg.layerCalls == 3,
+        "a taken layer the guest's own game switched back: switched again, within two minutes or so")
+    -- The story moves on, and the station's people are well again in the host's world.
+    Fake.setLayer(th, WELL, 2)
+    Fake.setLayer(th, SICK, 0)
+    t:run(8)
+    check(st(tg, SICK) == 0 and st(tg, WELL) == 2 and ly(tg).putBack == 2 and tg.layerCalls == 5,
+        "the host's layers back as they start: put back in the guest's world")
+    check(count(tg.logs, "World layers: DL_Station_Infected unloaded here again, as it starts: the host's world has it so") == 1
+        and count(tg.logs, "World layers: DL_Station_Well activated here again, as it starts") == 1, "and said so")
+    -- A layer the guest's own game switched is the guest's.
+    Fake.setLayer(tg, GATE, 2)
+    t:run(150)
+    check(st(tg, GATE) == 2 and tg.layerCalls == 5,
+        "a layer the guest's own story switched, the host's as it starts: left alone (a guest ahead keeps what it has)")
+    allErrors(t)
+
+    -- What a load switches for a moment isn't story: a picture is told once it has stood for two looks.
+    local e, eh, eg = pair(ON, both)
+    e:run(8)
+    Fake.setLayer(eh, GATE, 2)
+    local looks = ly(eh).looks
+    for _ = 1, 60 do
+        if ly(eh).looks > looks then
+            break
+        end
+        e:run(0.1)
+    end
+    Fake.setLayer(eh, GATE, 1)
+    e:run(10)
+    check(ly(eh).looks > looks + 1 and pieces(eh) == 0 and st(eg, GATE) == 1 and eg.layerCalls == 0,
+        "a layer switched for one look of the host's: not told")
+    allErrors(e)
+    -- Nor in the quiet after the host's own load.
+    local hq, hqh, hqg = pair(ON, both)
+    hq:run(8)
+    net(hqh).quietUntil = hqh.now + 15
+    turn(hqh)
+    hq:run(10)
+    local during = pieces(hqh)
+    hq:run(14)
+    check(during == 0 and st(hqg, SICK) == 2, "the host in the quiet after a load: its layers aren't told till that's over")
+    allErrors(hq)
+
+    -- The guest elsewhere, then on the host's map.
+    local u, uh, ug = pair(ON, both)
+    ug.map = "Map_Other"
+    turn(uh)
+    u:run(12)
+    check(pieces(uh) >= 1 and ug.layerCalls == 0 and st(ug, SICK) == 0, "a guest on another map than the host: nothing is switched")
+    ug.map = uh.map
+    u:run(35)
+    check(st(ug, SICK) == 2 and st(ug, WELL) == 0, "once on the host's map: taken at the host's next telling")
+    allErrors(u)
+
+    -- A quiet moment: not under a scene or a talk, not in a boss fight of this player's own, not down.
+    for _, busy in ipairs({
+        { "watching a scene", function(pc) Session.scene(pc, true) end, function(pc) Session.scene(pc, false) end },
+        { "in a talk", function(pc) pc.env.PBZ.game.inDialogue = function() return true end end,
+            function(pc) pc.env.PBZ.game.inDialogue = function() return false end end },
+        { "in a boss fight of their own", function(pc) pc.ownWas = net(pc).ownBosses net(pc).ownBosses = function() return { "sp:boss" } end end,
+            function(pc) net(pc).ownBosses = pc.ownWas end },
+        { "down", function(pc) Session.die(pc) end, function(pc) Session.revive(pc) end },
+        { "in the quiet after a load", function(pc) net(pc).quietUntil = pc.now + 60 end, function(pc) net(pc).quietUntil = 0 end },
+    }) do
+        local v, vh, vg = pair(ON, both)
+        busy[2](vg)
+        turn(vh)
+        v:run(12)
+        local held = vg.layerCalls == 0 and st(vg, SICK) == 0
+        busy[3](vg)
+        v:run(8)
+        check(held and st(vg, SICK) == 2 and st(vg, WELL) == 0,
+            "a guest " .. busy[1] .. ": nothing is switched under it, and the host's picture is taken at the first quiet look after")
+        allErrors(v)
+    end
+
+    -- A guest whose story is its own takes nothing.
+    local w, wh, wg = pair(ON .. "FollowHostStory = Off\n", both)
+    turn(wh)
+    w:run(12)
+    check(pieces(wh) >= 1 and wg.layerCalls == 0 and st(wg, SICK) == 0, "FollowHostStory = Off: told, and nothing of it taken")
+    allErrors(w)
+    local w2, wh2, wg2 = pair(ON, both)
+    wg2.env.PBZ.story.mismatch = true
+    turn(wh2)
+    w2:run(12)
+    check(pieces(wh2) >= 1 and wg2.layerCalls == 0, "nor from a host with another story table (another game version)")
+    allErrors(w2)
+
+    -- A layer the host's world has and this one hasn't; and words that aren't the host's picture.
+    local x, xh, xg = pair(ON, function(a, b)
+        world(a, { { NEW, 0 } })
+        world(b)
+    end)
+    local asked, loaded = 0, 0
+    local find, load = xg.env.StaticFindObject, xg.env.LoadAsset
+    xg.env.StaticFindObject = function(path, ...)
+        if tostring(path):find("DL_", 1, true) then
+            asked = asked + 1
+        end
+        return find(path, ...)
+    end
+    xg.env.LoadAsset = function(path, ...)
+        if tostring(path):find("DL_", 1, true) then
+            loaded = loaded + 1
+        end
+        return load(path, ...)
+    end
+    Fake.setLayer(xh, NEW, 2)
+    turn(xh)
+    x:run(10)
+    check(st(xg, SICK) == 2 and st(xg, WELL) == 0
+        and count(xg.logs, "World layers: the host's DL_Next_Version isn't a layer of this world") == 1,
+        "a layer of the host's world that this world hasn't: said once, and the rest taken")
+    check(asked == 0 and loaded == 0, "nothing the host names is looked up or loaded by its name")
+    local xd, xmap, calls = xg.env.PBZ.coop.handlers, mapOf(xg), xg.layerCalls
+    for _, bad in ipairs({ "", xmap, xmap .. " ", xmap .. " 7:" .. GATE, xmap .. " x", xmap .. " 2:" .. ("a"):rep(400),
+        xmap .. " ;;;:;", xmap .. " 2:" .. FAR, xmap .. " 1:" .. ("b"):rep(2000) }) do
+        xd.DLAY(bad)
+    end
+    xd.DLAY(xmap .. " 2:" .. GATE, "3")         -- (another guest's word, passed on by a party's relay)
+    xd.DLAYE("")
+    xd.DLAYE(xmap .. " many")
+    xd.DLAYE(xmap .. " 0", "3")
+    x:run(5)
+    check(xg.layerCalls == calls and st(xg, GATE) == 1 and st(xg, FAR) == 0 and st(xg, SICK) == 2,
+        "words that say nothing, a state there isn't, scenery, another guest's: nothing is switched")
+    xd.DLAY("Elsewhere 2:" .. GATE)
+    x:run(5)
+    check(xg.layerCalls == calls and st(xg, GATE) == 1, "nor at a word about another map than this one")
+    xd.DLAY(xmap .. " 2:" .. GATE)
+    x:run(4)
+    local made = st(xg, GATE)
+    x:run(65)
+    check(made == 2 and st(xg, GATE) == 1 and st(xg, SICK) == 2,
+        "a word naming one of this world's layers is the host's word: taken, and put back by the host's next whole picture")
+    -- The guest's world loaded anew: every layer as it starts, a new manager.
+    world(xg)
+    x:run(35)
+    check(st(xg, SICK) == 2 and st(xg, WELL) == 0 and count(xg.logs, "DL_Station_Infected activated here") == 2,
+        "the guest's world loaded anew: the host's picture is taken again")
+    allErrors(x)
+
+    -- Many layers: told in pieces, with the whole picture's size at the end.
+    local many = {}
+    for i = 1, 30 do
+        many[i] = { asset(string.format("DL_Story_Step_%02d", i)), 0 }
+    end
+    local z, zh, zg = pair(ON, function(a, b)
+        world(a, many)
+        world(b, many)
+    end)
+    for i, l in ipairs(many) do
+        Fake.setLayer(zh, l[1], i % 2 + 1)
+    end
+    z:run(8)
+    local longest, same = 0, true
+    for _, line in ipairs(zh.sent) do
+        if line:find("^E DLAY ") then
+            longest = math.max(longest, #line)
+        end
+    end
+    for i, l in ipairs(many) do
+        same = same and st(zg, l[1]) == i % 2 + 1
+    end
+    check(pieces(zh) >= 4 and longest <= 600 and ends(zh, 30) == 1 and same and ly(zg).applied == 30,
+        "thirty layers: told in pieces, each short enough for one event, and every one switched")
+    -- A telling that doesn't add up (a piece lost on the way), then one that does.
+    ly(zh).on = false               -- (the host says no more: the next words are made by hand)
+    z:run(1)
+    local zd, zmap = zg.env.PBZ.coop.handlers, mapOf(zg)
+    zd.DLAY(zmap .. " 2:" .. many[2][1])
+    zd.DLAYE(zmap .. " 5")
+    z:run(4)
+    check(st(zg, many[2][1]) == 2 and st(zg, many[1][1]) == 2 and ly(zg).putBack == 0
+        and count(zg.logs, "World layers: the host's picture didn't come whole %(1 of 5 layers%)") == 1,
+        "a telling that doesn't add up: what it names is taken, and nothing is put back on it")
+    zd.DLAY(zmap .. " 2:" .. many[2][1])
+    zd.DLAYE(zmap .. " 1")
+    z:run(4)
+    check(st(zg, many[2][1]) == 2 and st(zg, many[1][1]) == 0 and st(zg, many[30][1]) == 0 and ly(zg).putBack == 29,
+        "a whole one: what isn't in it goes back as it starts")
+    allErrors(z)
+
+    -- More layers changed than one telling may hold: the first of them, and no end to put anything back on.
+    local n, nh, ng = pair(ON, function(a, b)
+        world(a, many)
+        world(b, many)
+    end)
+    n:run(8)
+    ly(nh).ITEMS_MOST = 10
+    local wholes = ends(nh)
+    for _, l in ipairs(many) do
+        Fake.setLayer(nh, l[1], 2)
+    end
+    n:run(10)
+    local switched = 0
+    for _, l in ipairs(many) do
+        switched = switched + (st(ng, l[1]) == 2 and 1 or 0)
+    end
+    check(switched == 10 and pieces(nh) >= 1 and ends(nh) == wholes
+        and count(nh.logs, "World layers: 30 of this map's %(Map_Xigu%) aren't as they start: the first 10 are told") == 1,
+        "more layers than one telling may hold: the first of them told, not as a whole picture, and said once")
+    allErrors(n)
+
+    -- The host gone while its picture waited.
+    local l, lh, lg = pair(ON, both)
+    Session.scene(lg, true)
+    turn(lh)
+    l:run(12)
+    Session.command(lh, "netoff")
+    l:run(8)
+    Session.scene(lg, false)
+    l:run(8)
+    check(lg.layerCalls == 0 and st(lg, SICK) == 0, "the host gone while its picture waited for a scene's end: nothing of it is taken")
+    -- (And back, its world as it starts again: another save, say.)
+    Fake.setLayer(lh, WELL, 2)
+    Fake.setLayer(lh, SICK, 0)
+    local empties = ends(lh, 0)
+    Session.command(lh, "neton host")
+    l:run(14)
+    check(ends(lh, 0) > empties and lg.layerCalls == 0 and st(lg, SICK) == 0,
+        "nor once a host is back, its world as it starts: the old picture was nobody's")
+    allErrors(l)
+
+    -- A host that tells no more (it turned WorldLayers off, say) while its picture waited: not taken minutes on.
+    local j, jh, jg = pair(ON, both)
+    Session.scene(jg, true)
+    turn(jh)
+    j:run(12)
+    ly(jh).on = false
+    j:run(90)
+    Session.scene(jg, false)
+    j:run(8)
+    check(jg.layerCalls == 0 and st(jg, SICK) == 0, "a picture the host stopped telling over a minute ago: not taken once the scene is over")
+    allErrors(j)
+
+    -- A host that tells pieces and never their end (the contributor's own build).
+    local o, oh, og = pair(nil, both)
+    ly(og).on = true
+    local od, omap = og.env.PBZ.coop.handlers, mapOf(og)
+    od.DLAY(omap .. " 2:" .. SICK .. ";0:" .. WELL)
+    o:run(4)
+    check(st(og, SICK) == 2 and st(og, WELL) == 0, "pieces with no end to them: taken at the next look")
+    od.DLAY(omap .. " 2:" .. SICK)
+    o:run(40)
+    check(st(og, WELL) == 0 and ly(og).putBack == 0 and oh.layerCalls == 0, "and nothing is put back on a picture never told whole")
+    allErrors(o)
+
+    -- A party: every guest's world follows the host's, on the host's word alone.
+    local A = party(nil, ON)
+    for _, pc in ipairs(A.pcs) do
+        world(pc)
+    end
+    A:run(4)
+    turn(A.pcs[1])
+    A:run(10)
+    check(everyone(A, function(pc) return st(pc, SICK) == 2 and st(pc, WELL) == 0 end),
+        "a party of four: every guest's world follows the host's")
+    check(everyone(A, function(pc) return pieces(pc) == 0 and ends(pc) == 0 end, 2) and A.pcs[1].layerCalls == 0,
+        "told by the host alone, whose own world nothing switches")
+    allErrors(A)
+
+    -- A partner on a version that hasn't the words: they're dropped there.
+    local p, ph, pg = pair(ON, both)
+    pg.env.PBZ.coop.handlers.DLAY, pg.env.PBZ.coop.handlers.DLAYE = nil, nil
+    turn(ph)
+    p:run(12)
+    check(pieces(ph) >= 1 and pg.layerCalls == 0 and st(pg, SICK) == 0, "a guest whose version hasn't the two words: nothing happens there")
+    allErrors(p)
+
+    -- The game's own call missing, or deaf; and a layer the game won't switch.
+    local q, qh, qg = pair(ON, both)
+    qg.noModeLayers = true
+    turn(qh)
+    q:run(10)
+    check(st(qg, SICK) == 2 and st(qg, WELL) == 0 and qg.layerSets[1].way == "manager",
+        "a game mode that hasn't the call: switched by the world's manager")
+    allErrors(q)
+    local r, rh, rg = pair(ON, both)
+    rg.modeLayersDeaf = true
+    turn(rh)
+    r:run(10)
+    check(st(rg, SICK) == 2 and st(rg, WELL) == 0 and rg.layerSets[1].way == "manager" and rg.layerCalls == 4,
+        "a game mode whose call switches nothing: seen by the state read back, and switched by the manager")
+    allErrors(r)
+    local k, kh, kg = pair(ON, both)
+    kg.layersStuck = true
+    turn(kh)
+    k:run(40)
+    check(st(kg, SICK) == 0 and kg.layerCalls == 12 and ly(kg).applied == 0
+        and count(kg.logs, "World layers: DL_Station_Infected couldn't be switched here") == 1,
+        "a layer the game won't switch: tried at three looks, said once, and left as it is")
+    k:run(150)
+    check(kg.layerCalls == 12, "and not tried again, at a telling or at the two minutes' look again")
+    allErrors(k)
+
+    -- A layer under another: the game's switch of the parent goes down to it.
+    local PARENT, CHILD = asset("DL_Camp"), asset("DL_Camp_People")
+    local c, ch, cg = pair(ON, function(a, b)
+        world(a, { { CHILD, 0, parent = PARENT }, { PARENT, 0 } })
+        world(b, { { CHILD, 0, parent = PARENT }, { PARENT, 0 } })
+    end)
+    Fake.setLayer(ch, PARENT, 1)
+    Fake.setLayer(ch, CHILD, 2)
+    c:run(10)
+    check(st(cg, PARENT) == 1 and st(cg, CHILD) == 2,
+        "a layer under another, switched before its parent: the parent's switch undoes it, and it is switched again")
+    check(count(cg.logs, "World layers: DL_Camp_People activated here") == 1 and ly(cg).applied == 2, "said once all the same")
+    allErrors(c)
+
+    -- A look that costs too much.
+    local m, mh, mg = pair(ON, both)
+    ly(mh).SLOW_MS = -1
+    turn(mh)
+    m:run(45)
+    check(ly(mh).lookS == ly(mh).SLOW_LOOK_S and count(mh.logs, "World layers: a look took .- looked at every 15 s from now on") == 1
+        and st(mg, SICK) == 2, "a look over its time: the host looks every 15 s from then on, says so once, and still tells")
+    allErrors(m)
+
+    -- The play log's mark.
+    local y, yh, yg = pair(ON .. "PlayLog = Always\n", both)
+    turn(yh)
+    y:run(10)
+    yg.keys["F7"] = true
+    y:run(0.2)
+    yg.keys["F7"] = nil
+    y:run(0.2)
+    local best
+    for name in pairs(yg.writing) do
+        if name:find("^playlog%-%d+%-%d+[%-%d]*%.txt$") and (not best or name > best) then
+            best = name
+        end
+    end
+    local text = best and Fake.fileText(yg, best) or ""
+    check(text:find("SNAP world layers (Map_Xigu): 2 of 3 not as they start: DL_Station_Infected=2 DL_Station_Well=0; 2 taken"
+        .. " from the host", 1, true) ~= nil, "a mark in the play log (F7) has the world's layers that aren't as they start")
+    allErrors(y)
+end
+
 local function lateJoiner()
     part("joining during a boss fight")
     local s = Session.new(SIM_SCRIPTS, { "Host", "Guest", "Guest", "Guest" }, true, ENEMIES)
@@ -20506,6 +20944,7 @@ return function(print_, scripts)
     elsewhere()
     aTripIsNoRest()
     aFightTheGameReset()
+    aPlaceTheStoryChanges()
     travel()
     hatred()
     focus()
