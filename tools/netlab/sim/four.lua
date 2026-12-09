@@ -10244,6 +10244,40 @@ local function beatenInBoth()
         .. count(ug.logs, "is back for their fight") .. ", " .. count(ug.logs, TOLD_G) .. ", " .. count(uh.logs, HEARD_H) .. ")")
     allErrors(u)
 
+    -- A boss of two phases, a spawner each, both beaten in the guest's save: each record is turned as its phase begins
+    -- on the host, and it is said once a boss, not at each phase (over a minute apart: the bar's own limit is past).
+    local w, wh, wg = pair()
+    Fake.enemy(wg, "bossP2", "BP_Monster_Boss_C", 3000.0, 3300.0, 100.0, 5000, 400, true)
+    for _, id in ipairs({ "boss", "bossP2" }) do
+        Fake.put(wg.spawners[Session.indexOf(wg, id)], "record", false)
+        local wgone = Session.enemyOn(wg, id)
+        Fake.setHealth(wgone, 0)
+        Fake.put(wgone, "dead", true)
+    end
+    Session.moveTo(wh, 3000, 2800)
+    Session.moveTo(wg, 3000, 2700)
+    w:run(2)
+    local wfirst = Session.enemyOn(wh, "boss")
+    wh.hudLayout:RegisterBossHPBar(wfirst)
+    w:run(65)
+    check(count(wg.logs, TOLD_G) == 1 and count(wh.logs, HEARD_H) == 1, "(a boss of two phases: its first, back and said on both)")
+    Fake.setHealth(wfirst, 0)
+    Fake.put(wfirst, "dead", true)
+    wh.hudLayout:UnRegisterBossHPBar(wfirst)
+    w:run(3)
+    local wsecond = Fake.enemy(wh, "bossP2", "BP_Monster_Boss_C", 3000.0, 3300.0, 100.0, 5000, 400, true)
+    w:run(1)
+    wh.hudLayout:RegisterBossHPBar(wsecond)
+    w:run(8)
+    check(count(wg.logs, "sp:bossP2 is back for their fight") == 1 and count(wg.logs, TOLD_G) == 1 and count(wh.logs, HEARD_H) == 1
+        and count(wg.sent, "^E BACK ") == 1,
+        "its second phase, back on the guest as it begins on the host: not said again, the boss is the one already said ("
+        .. count(wg.logs, "sp:bossP2 is back for their fight") .. ", " .. count(wg.logs, TOLD_G) .. ", " .. count(wh.logs, HEARD_H)
+        .. ", " .. count(wg.sent, "^E BACK ") .. ")")
+    wh.env.PBZ.coop.handlers.BACK("sp:bossP2")
+    check(count(wh.logs, HEARD_H) == 1, "nor on the host at a guest's word for that phase (" .. count(wh.logs, HEARD_H) .. ")")
+    allErrors(w)
+
     -- The same for a guest who came to the host's fight late, its arena not loaded in their game as the fight began.
     local l, lh, lg = pair()
     local lsp, li = spawnerOn(lg), Session.indexOf(lg, "boss")

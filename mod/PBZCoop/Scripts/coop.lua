@@ -2860,25 +2860,31 @@ return function(api)
             game.putBack(net.broughtBack)       -- (those not loaded now stay owed: game.owed, tried again later)
         end
         net.broughtBack, net.bringing = {}, {}
-        net.toldBack = {}       -- (the host's, of what its guests brought back: handlers.BACK)
+        net.toldBack = {}       -- (and what was said of it, here and on the host: net.tellBack, handlers.BACK)
     end
 
     -- Client: a boss this save has beaten, back for the host's fight, is said on the screen. The host's world decides
     -- which boss stands in a place, and a player who had beaten this one met it again with no word why: issue 23, the
     -- second Dragon Pillar, two saves played together that differed by one boss; the host's still had the
     -- Gold-Masked One's first form to beat, and "my game started a fight with the first form" read as the mod's slip.
-    -- Said as the record is turned, so once till it is put back (a load, sync's end, the host's kill). A little after
-    -- the word of the fight itself: the bar holds one line, and "press E at the black wall" comes first. Only while
-    -- that fight is still on. Not one the host's kill put down here since the game started (net.killedAt), up again
-    -- on the host: a boss of phases whose record the game wrote itself at its fall (Xiaoxue), no boss of the past.
-    -- The host is told too (BACK), at once: its bar has no other line then, and it is the host who meets a boss
-    -- their partner calls beaten. Whether the fight is the host's own is the host's to say.
+    -- Said as the record is turned, and once a boss till the records are put back (a load, sync's end): a boss of
+    -- phases has a spawner and a record for each (game.phaseGroup), each turned as its phase begins on the host. A
+    -- little after the word of the fight itself: the bar holds one line, and "press E at the black wall" comes first.
+    -- Only while that fight is still on. Not one the host's kill put down here since the game started (net.killedAt),
+    -- up again on the host: a first phase fought again after a loss at the second, its record written at its fall;
+    -- no boss of the past. The host is told too (BACK), at once: its bar has no other line then, and it is the host
+    -- who meets a boss their partner calls beaten. Whether the fight is the host's own is the host's to say.
     net.TELL_BACK_S = 5.0
-    net.toldBack = {}           -- host: boss id -> true, said here (handlers.BACK): once a boss till putBackAll
+    net.toldBack = {}           -- boss -> true: said here (a guest), heard and said here (the host), till putBackAll
+    function net.bossOf(name)
+        return game.phaseGroup(name) or (name:gsub("^sp:", ""))
+    end
     function net.tellBack(name)
-        if net.killedAt and net.killedAt[name] then
+        local boss = net.bossOf(name)
+        if net.toldBack[boss] or (net.killedAt and net.killedAt[name]) then
             return
         end
+        net.toldBack[boss] = true
         sendEvent("BACK", name)
         game.after(net.TELL_BACK_S, function()
             if net.partnerBosses[name] then
@@ -5816,11 +5822,11 @@ return function(api)
     -- guest sends the word for any boss the host's world has alive, a fight of another guest's that the host only
     -- shows too).
     handlers.BACK = function(name, from)
-        if not isHost() or net.toldBack[name] or net.partnerBosses[name]
-            or not (net.bossesTold and net.bossesTold[name]) then
+        if not isHost() or net.partnerBosses[name] or not (net.bossesTold and net.bossesTold[name])
+            or net.toldBack[net.bossOf(name)] then
             return          -- (a name this game told a fight with is a name of its own: no other is taken, nor none)
         end
-        net.toldBack[name] = true
+        net.toldBack[net.bossOf(name)] = true
         log("A partner's save has " .. name .. " beaten and this one hasn't: it's back in their game for this fight.")
         api.status.notify("back", "your partner has already beaten this boss: it's back in their game for your fight.")
     end
