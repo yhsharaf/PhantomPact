@@ -2736,7 +2736,6 @@ return function(api)
                     if at then
                         -- (Its death cleared only once it's up again: a failed spawn is tried again next round.)
                         net.hostKilled[name], net.pendingDeaths[name] = nil, nil
-                        turned = turned and not bring.ownFall(name)
                         net.broughtBack[name] = turned or net.broughtBack[name]
                         if type(spawned) == "table" then
                             spawned.untilAt = os.clock() + 120
@@ -2772,7 +2771,6 @@ return function(api)
                     asked = asked + 1
                     local at, turned, spawned = game.spawnBoss(name, true)
                     if at then
-                        turned = turned and not bring.ownFall(name)
                         net.broughtBack[name] = turned or net.broughtBack[name]
                         if type(spawned) == "table" then
                             spawned.untilAt = os.clock() + 120
@@ -2865,26 +2863,6 @@ return function(api)
         net.toldBack = {}       -- (and what was said of it, here and on the host: net.tellBack, handlers.BACK)
     end
 
-    -- Client: a record turned back alive for a fight (game.spawnBoss) that this game wrote beaten itself, at the boss's
-    -- fall in a fight of this host's since the link began (net.wroteAtFall, handlers.K). The host's world has the boss
-    -- alive again: it got up (Xiaoxue), or the fight began again after a loss at a later phase, so that fall was no
-    -- win. Alive in this save before the fight and alive again now, as on the host (game.unmarkBeaten): not owed back
-    -- with the records the save came with, and no boss of this player's past. (Owed back, a fight left after such a
-    -- fall had the boss beaten in this save with nobody's win: gone from this player's own world, and "beaten in your
-    -- game" at the pair's next try. The sixth read.) True: nothing is owed for this turn.
-    net.wroteAtFall = {}        -- boss id -> true, till a new link (clearRemoteState) or another world loaded
-    function bring.ownFall(name)
-        if not net.wroteAtFall[name] then
-            return false
-        end
-        net.wroteAtFall[name] = nil
-        if game.wroteBeaten then
-            game.wroteBeaten[name] = nil
-        end
-        log("Up again after its fall: " .. name .. " isn't beaten in this world after all.")
-        return true
-    end
-
     -- Client: a boss beaten in this save, back for a fight of the host's world, is said on the screen. The host's world
     -- decides which boss stands in a place, and a player whose save had this one beaten met it again with no word why:
     -- issue 23, the second Dragon Pillar, two saves played together that differed by one boss; the host's still had
@@ -2895,10 +2873,9 @@ return function(api)
     -- on the host. A little after the word of the fight itself: the bar holds one line, and "press E at the black
     -- wall" comes first. Only while that fight is on: off by then, it is owed, and said at that fight's next start
     -- (joinBossFight asks again for a record still turned). Not one the host's kill put down here since the game
-    -- started (net.killedAt), up again on the host: a fall's record that was none of this game's writing, so not
-    -- known for one (bring.ownFall); no boss of the past. The host is told too (BACK), at once: its bar has no other
-    -- line then, and it is the host who meets a boss their partner's game calls beaten. Whether the fight is the
-    -- host's own is the host's to say.
+    -- started (net.killedAt), up again on the host: its record, where that fall wrote one, is the fall's and no boss
+    -- of the past. The host is told too (BACK), at once: its bar has no other line then, and it is the host who meets
+    -- a boss their partner's game calls beaten. Whether the fight is the host's own is the host's to say.
     net.TELL_BACK_S = 5.0
     net.toldBack = {}           -- boss -> true: said here (a guest), heard and said here (the host), till putBackAll
     function net.bossOf(name)
@@ -3567,12 +3544,7 @@ return function(api)
                 game.putBack(name)              -- (dead in this save before: dead in it again)
             end
             if game.markBeaten then
-                -- (Made beaten by this word, a boss's fall in a fight and not the host's list of what it has beaten: the
-                -- host's world having it alive again takes that back, bring.ownFall.)
-                local _, wrote = game.markBeaten(name)
-                if wrote and wasBoss and not quiet then
-                    net.wroteAtFall[name] = true
-                end
+                game.markBeaten(name)
             end
             if wasBoss then
                 endBossFight(name, actor)
@@ -5126,7 +5098,6 @@ return function(api)
         net.hostWorld = world
         if known ~= nil and known ~= world then
             log("The host loaded its world again.")
-            net.wroteAtFall = {}        -- (a fall in the world it had is none of this one's: bring.ownFall)
             handlers.R("bell")
         end
     end
@@ -5261,7 +5232,7 @@ return function(api)
                 net.spawnedFor[name] = { addr = spawned.addr, fname = spawned.fname, class = spawned.class }
             end
         end
-        if turned and isClient() and not bring.ownFall(name) then
+        if turned and isClient() then
             -- (Written alive in this save for the host's fight: dead again when the session ends, unless the host's kill
             -- makes it beaten for real. It stayed alive here for good when the host lost, rested or left.)
             net.broughtBack[name] = true
@@ -6598,7 +6569,6 @@ return function(api)
         net.remoteSummons = {}
         net.capped = {}
         net.bossFell, net.extraBossWatch, net.watchGaveUp, net.watchHeldAt = {}, {}, nil, nil
-        net.wroteAtFall = {}        -- (another link's host and its fights: bring.ownFall)
         net.fellInFight = {}
         net.postureTicks, net.postureFull = {}, {}
         net.hostSeen = {}
@@ -6819,7 +6789,6 @@ return function(api)
             if game.owed then
                 game.owed.ids = {}
             end
-            net.wroteAtFall = {}        -- (and a fall's record was that world's: another save's own is no fall's, bring.ownFall)
             -- (So was a boss's pay owed to this player for a death there, and its win's steps: pbz.lua's payOwed, flowsync's DB.)
             game.owedBosses, game.downAt, game.owedNames = nil, nil, nil
             if api.flowsync then

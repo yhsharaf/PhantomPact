@@ -781,7 +781,7 @@ return function(api)
             game.wroteBeaten = game.wroteBeaten or {}
             game.wroteBeaten[enemyId] = true        -- (this session's own write: see unmarkBeaten)
         end
-        return saved, saved and beaten == false     -- (and whether this call made it beaten: coop.lua's bring.ownFall)
+        return saved
     end
 
     -- A boss written beaten at a fall it got up from (Xiaoxue's, in the same fight): alive in this world's record again.
