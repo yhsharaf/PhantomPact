@@ -74,7 +74,11 @@ return function(api)
         for i = 1, out.count do
             local needs = (quests[i] or "") ~= "" and steps(quests[i])
             if needs then
-                out.quests[#out.quests + 1] = { i = i, needs = needs, optional = optional[i] == "True" }
+                local main = false              -- a step of the main story among them ("MainCh2-...": frontOf)
+                for _, need in ipairs(needs) do
+                    main = main or need.quest:find("^MainCh") ~= nil
+                end
+                out.quests[#out.quests + 1] = { i = i, needs = needs, optional = optional[i] == "True", main = main }
                 for b in quests[i]:gmatch(".") do
                     out.check = (out.check * 31 + b:byte()) % 2147483647
                 end
@@ -209,7 +213,14 @@ return function(api)
     -- set down for the host's scenes (said three times in that log; each scene then began in its own world all the
     -- same) and got none of the marks between; a host so far "ahead" gave a guest the marks of regions neither had
     -- reached. Among the rows those saves had done in order, the longest run not done was 10. (456.)
-    -- With it, the last row done however far: what every build before 1.7.9 calls a world's point, tells and reads.
+    -- A row of the main story done is the world's place whatever was left out before it, and the rows after it count
+    -- again. The main story is one line: in both logs its rows were done in the table's order, the last of them
+    -- behind the point all evening. And whole regions' rows are side quests, a player's to leave alone: 27 rows in
+    -- a row between the main story's rows 314 and 435 (the camp's and the lake's), 40 between 435 and 572. By the
+    -- long run alone a world that left those alone would stand at row 314 to the story's end, and its guests would
+    -- get none of the marks past it (the snake's eye, three regions' maps).
+    -- With the point, the last row done however far: what every build before 1.7.9 calls a world's point, tells and
+    -- reads.
     local FAR_ROWS = 24             -- this many rows in a row not done: what's done past them is no place in the story
     local function frontOf(done)
         local point, last, run, far = 0, 0, 0, false
@@ -220,6 +231,7 @@ return function(api)
                     far = far or run >= FAR_ROWS
                 else
                     last = row.i
+                    far = far and not row.main
                     if not far then
                         point, run = row.i, 0
                     end
@@ -1032,6 +1044,8 @@ return function(api)
                                         -- some 2 s after its box is stood in: a run's 12 m past it at most)
         JOIN_AFTER_S = 0.5,             -- a partner's scene told this long ago, and none here: set down in its box
         JOIN_WITHIN_S = 6,              -- and not one told longer ago than this
+        AHEAD_STEPS = 12,               -- with more steps than this done past the teller's point, a world is past its
+                                        -- scene (joinScene: two who play together are a few steps apart either way)
         AT_S = 1.0,                     -- where this world's scene is, told this often
         BEHIND_S = 0.3,                 -- this far behind the partner's, a scene is played faster
         CAUGHT_S = 0.1,                 -- till it's this near
@@ -1332,11 +1346,16 @@ return function(api)
         tog.on = nil                    -- (looked for once a scene: the boxes are a whole map's)
         -- (A world past the teller's point of the story has had that scene. A box can stay after its scene has played
         -- (run101), and stood in again it played a second time. The teller's point where it told one; else its last
-        -- row done, all a partner before 1.7.9 tells: no nearer than its point, so nobody is left for that.)
-        local okP, mine = pcall(story.point)
-        mine = okP and tonumber(mine) or nil
+        -- row done, all a partner before 1.7.9 tells: no nearer than its point, so nobody is left for that.
+        -- Past it by more than a few steps: a guest has every step of its host's and its own besides, a side quest
+        -- begun, a thing picked up first, and by one row's lead it was left at every scene of its host's till the
+        -- host had done the same. Two worlds with the same late row done never were, before 456: their last rows
+        -- were one. The box is the first test: a world that has played the scene has none, but for that stray one.)
         local told = s.front or s.point
-        if told and mine and mine > told then
+        local okP, mine, _, _, _, ahead = pcall(story.point, told)
+        mine = okP and tonumber(mine) or nil
+        ahead = okP and tonumber(ahead) or math.huge
+        if told and mine and mine > told and ahead > tog.AHEAD_STEPS then
             log(string.format("Your partner's scene %s began beside you: this world's story is past theirs (%d, theirs %d), nothing done.",
                 s.name, mine, told))
             return
@@ -1717,8 +1736,9 @@ return function(api)
     end
 
     -- For tests and the eval command. point(): this world's point as the host would tell it, read all at once; with
-    -- it how many quest rows are done, which, and the last one done however far (frontOf).
-    function story.point()
+    -- it how many quest rows are done, which, and the last one done however far (frontOf). Given a row, also how
+    -- many steps this world has done past it, as far as its own point and optional ones aside (joinScene).
+    function story.point(past)
         if not (readTable() and narrative()) then
             return nil
         end
@@ -1733,7 +1753,17 @@ return function(api)
             return nil
         end
         local done, point, last = pointOf(states)
-        return point, count(done), encode(done, #rows.quests), last
+        local ahead = nil
+        past = tonumber(past)
+        if past then
+            ahead = 0
+            for k, row in ipairs(rows.quests) do
+                if done[k] and not row.optional and row.i > past and row.i <= point then
+                    ahead = ahead + 1
+                end
+            end
+        end
+        return point, count(done), encode(done, #rows.quests), last, ahead
     end
 
     -- plan(): the table rows a catch-up would apply now, in order, as one text.

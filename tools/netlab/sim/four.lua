@@ -10941,6 +10941,65 @@ local function followTheHost()
         check(count(fch.logs, "Story: your point is row 28, ") == 1,
             "ten steps in a row not done, then one done: the point is that one, as before")
         allErrors(fc)
+        -- Where the long run begins: twenty-three steps in a row not done are rows left out along the way, twenty-
+        -- four are not (FAR_ROWS). Optional rows are no part of a run, done or not: one not done doesn't lengthen
+        -- it (row 11 here), one done doesn't end it.
+        local fg1, fg1h = pair(nil, function(ph)
+            ph.storyUpTo(8)                     -- (not done from here: row 10 and the road's first twenty-two)
+            ph.storyStep("Road-23", "1", 1)     -- (row 35)
+        end)
+        fg1:run(25)
+        check(count(fg1h.logs, "Story: your point is row 35, ") == 1,
+            "twenty-three steps in a row not done, an optional one among them, then one done: the point is that one")
+        allErrors(fg1)
+        local fg2, fg2h = pair(nil, function(ph)
+            ph.storyUpTo(8)                     -- (not done from here: row 10 and the road's first twenty-three)
+            ph.storyStep("Well-Ask", "3-A", 1)  -- (row 11, optional, done among them)
+            ph.storyStep("Road-24", "1", 1)     -- (row 36)
+        end)
+        fg2:run(25)
+        check(count(fg2h.logs, "Story: your point is row 8, ") == 1 and count(fg2h.logs, "Story: your point is row 36, ") == 0,
+            "twenty-four not done, an optional one done among them, then one done: that one is no place in the story")
+        allErrors(fg2)
+        -- A row of the main story done is the world's place, whatever was left out before it: the real table has
+        -- whole regions of side quests between two rows of the main story (27 rows in a row before row 435, 40
+        -- before row 572), and a world that left them alone is no less far on. The table here: after the late side
+        -- quest's row, a row of the main story (45), a mark (46) and one more step (47).
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(true)
+        local fd, fdh, fdg = pair(nil, function(ph, pg)
+            ph.storyUpTo(8)
+            ph.storyStep("MainCh3-Door", "1", 2)    -- (row 45: the road's thirty steps all left out before it)
+            pg.storyUpTo(3)
+        end)
+        fd:run(50)
+        check(count(fdh.logs, "Story: your point is row 45, ") == 1 and count(fdh.logs, "Story: your point is row 8, ") == 0,
+            "a host with the road's steps all left out and the main story's row past them done stands at that row")
+        check(fdg.storyState("MainCh3-Door", "1") == 2 and fdg.storyMarks["UI.VisibilityTag.Shop"] == true
+            and fdg.storyMarks["road.gate"] == true and fdg.storyMarks["far.statue"] == true,
+            "and a guest behind it takes the marks up to there, as it did before 1.7.9")
+        check(not fdg.storyMarks["far.eye"], "none past it")
+        allErrors(fd)
+        -- The rows after it count again; without it, a step past the road is no place in the story.
+        local fe, feh, feg = pair(nil, function(ph, pg)
+            ph.storyUpTo(8)
+            ph.storyStep("MainCh3-Door", "1", 2)
+            ph.storyStep("Far-Yard", "1", 1)
+            pg.storyUpTo(3)
+        end)
+        fe:run(50)
+        check(count(feh.logs, "Story: your point is row 47, ") == 1 and feg.storyMarks["far.eye"] == true,
+            "the step after the main story's row is the host's place then, and the mark between the two comes too")
+        allErrors(fe)
+        local ff, ffh, ffg = pair(nil, function(ph, pg)
+            ph.storyUpTo(8)
+            ph.storyStep("Far-Yard", "1", 1)
+            pg.storyUpTo(3)
+        end)
+        ff:run(50)
+        check(count(ffh.logs, "Story: your point is row 8, ") == 1 and not ffg.storyMarks["road.gate"]
+            and not ffg.storyMarks["far.eye"],
+            "that step done without the main story's row before it is no place in the story: the host stands at row 8")
+        allErrors(ff)
         Fake.STORY_ROWS = keep
     end
 end
@@ -19748,14 +19807,18 @@ local function watchingTogether()
         -- done as well (two who play together have the same quests) was "past" every scene of a host on 1.7.9. The
         -- point goes after it, for a partner on 1.7.9: SCENE pt, which the builds before pass over.
         -- far(host's rows, whether it has the late row, guest's rows, a stand-in for the host's point as a build
-        -- before 1.7.9 says it, a word fed to the guest every tick from the host's telling on, and from whom).
-        local function far(hostTo, hostFar, guestTo, old, word, from)
+        -- before 1.7.9 says it, a word fed to the guest every tick from the host's telling on, from whom, and
+        -- what else the guest's world has done).
+        local function far(hostTo, hostFar, guestTo, old, word, from, guestToo)
             local w, wh, wg = pair(nil, function(ph, pg)
                 ph.storyUpTo(hostTo)
                 if hostFar then
                     ph.storyStep("Far-Book", "S2", 1)
                 end
                 pg.storyUpTo(guestTo)
+                if guestToo then
+                    guestToo(pg)
+                end
             end)
             local wstep, wbegun = boxes(w, "Seq014")
             if old then
@@ -19784,24 +19847,47 @@ local function watchingTogether()
             "a host with that row done tells its scene with its last row done, 44: the word a build before 1.7.9 reads")
         check(count(ah.sent, "^E SCENE pt Seq014 8$") == 1, "and its point of the story after it, 8, for a partner on 1.7.9")
         check(down(ag, abegun), "a guest at that host's place in the story is set down for its scene")
+        -- Past the teller's point by more than a few steps (tog.AHEAD_STEPS, 12). A guest has all its host's steps
+        -- and its own besides: by one row's lead it was left at every scene of its host's.
         local _, bg, bbegun = far(8, true, 10)
-        check(past(bg, bbegun, 10, 8),
-            "a guest whose story is past that host's is left: by the host's point, 8, not by its last row done")
-        local _, cg, cbegun = far(8, false, 10, 44)
+        check(down(bg, bbegun),
+            "a guest one step further on than that host is set down too: two who play together are a few steps apart")
+        _, bg, bbegun = far(8, true, 23)
+        check(down(bg, bbegun), "and one twelve steps further on")
+        _, bg, bbegun = far(8, true, 24)
+        check(past(bg, bbegun, 24, 8),
+            "a guest thirteen steps past that host's point is left: by the host's point, 8, not by its last row done")
+        _, bg, bbegun = far(20, false, 26)
+        check(down(bg, bbegun),
+            "the steps are counted from the teller's point: six further on than a host at row 20, a guest at row 26 is set down")
+        local _, cg, cbegun = far(8, false, 26, 44)
         check(down(cg, cbegun),
-            "told the last row alone, 44, by a host on a build before 1.7.9, the same guest goes by it, as before: set down")
-        local _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 8")
-        check(past(dg, dbegun, 10, 8), "(a point told after the scene, fed by hand, is taken)")
-        _, dg, dbegun = far(8, false, 10, 44, "pt Seq015 3")
+            "told the last row alone, 44, by a host on a build before 1.7.9, the guest at row 26 goes by it, as before: set down")
+        local _, dg, dbegun = far(8, false, 26, 44, "pt Seq014 8")
+        check(past(dg, dbegun, 26, 8), "(a point told after the scene, fed by hand, is taken)")
+        _, dg, dbegun = far(8, false, 26, 44, "pt Seq015 3")
         check(down(dg, dbegun), "a point told of another scene isn't this scene's")
-        _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 3", 2)
+        _, dg, dbegun = far(8, false, 26, 44, "pt Seq014 3", 2)
         check(down(dg, dbegun), "nor is one told by another partner than the scene's teller")
-        _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 3.5")
+        _, dg, dbegun = far(8, false, 26, 44, "pt Seq014 3.5")
         check(down(dg, dbegun), "nor one that isn't a whole number")
-        _, dg, dbegun = far(8, false, 10, 44, "pt Seq014 -1")
+        _, dg, dbegun = far(8, false, 26, 44, "pt Seq014 abc")
+        check(down(dg, dbegun), "nor one that isn't a number at all")
+        _, dg, dbegun = far(8, false, 26, 44, "pt Seq014 -1")
         check(down(dg, dbegun), "nor one below nought")
-        _, dg, dbegun = far(8, false, 10, 8, "pt Seq014 20")
-        check(past(dg, dbegun, 10, 8), "nor one further on than the last row told with the scene: a point never is")
+        _, dg, dbegun = far(8, false, 26, 8, "pt Seq014 20")
+        check(past(dg, dbegun, 26, 8), "nor one further on than the last row told with the scene: a point never is")
+        -- Steps past this world's own point aren't counted with them: late side quests' rows are no steps of the
+        -- story (the table with seven such rows: storyRowsWithFarRow(true)).
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(true)
+        _, bg, bbegun = far(8, false, 18, nil, nil, nil, function(pg)
+            pg.storyStep("Far-Book", "S2", 1)
+            for n = 1, 6 do
+                pg.storyStep("Far-Yard", tostring(n), 1)
+            end
+        end)
+        check(down(bg, bbegun),
+            "seven steps further on than its host, and seven late side quests' rows done besides: those aren't counted, set down")
         Fake.STORY_ROWS = keep
     end
 

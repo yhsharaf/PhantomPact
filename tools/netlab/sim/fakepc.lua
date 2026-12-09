@@ -884,9 +884,12 @@ Fake.STORY_ROWS = {
 
 -- The same table with more of the story after it: a mark, a road of thirty quest steps, and past them a mark and one
 -- side quest's row, a row that stands late in the table and can be done early (456: the real table's row 580).
-function Fake.storyRowsWithFarRow()
+-- (mainToo: and after those a row of the main story, named as the game names its own, a mark and six more steps of
+-- one side quest: the real table's row 435, with two regions' side quests before it.)
+Fake.STORY_BASE = Fake.STORY_ROWS      -- (the eleven rows, whatever table a test has put in their place)
+function Fake.storyRowsWithFarRow(mainToo)
     local with = {}
-    for i, r in ipairs(Fake.STORY_ROWS) do
+    for i, r in ipairs(Fake.STORY_BASE) do
         with[i] = r
     end
     with[#with + 1] = { "road-gate", "", "False", tags = "road.gate" }
@@ -895,6 +898,13 @@ function Fake.storyRowsWithFarRow()
     end
     with[#with + 1] = { "far-statue", "", "False", tags = "far.statue" }
     with[#with + 1] = { "far-book", "Far-Book_S2_开启任务", "False" }
+    if mainToo then
+        with[#with + 1] = { "far-door", "MainCh3-Door_1_完成任务", "False" }
+        with[#with + 1] = { "far-eye", "", "False", tags = "far.eye" }
+        for n = 1, 6 do
+            with[#with + 1] = { "far-yard-" .. n, "Far-Yard_" .. n .. "_开启任务", "False" }
+        end
+    end
     return with
 end
 
