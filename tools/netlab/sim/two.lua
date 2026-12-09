@@ -207,12 +207,25 @@ end
 -- know): taken out before the two are compared, with its reason.
 --   448: SETUP, what a PC runs (Phantom Pact, the game's update, UE4SS), sent beside its mods' marks as it links.
 local NEW_WORDS = { "^E SETUP " }
+-- A list a PC has said already, said again as it stands (the number before it is the telling's own): no news to
+-- whoever hears it, which leaves it (mods.lua). This version says one more often than the one before, so each PC's
+-- later tellings of the same list are taken out of both before they're compared; another list is compared as ever.
+--   450: MODS, by a PC that started sync anew (this story's guest, near its end). It goes with that PC's setup, which
+--   the partner let go at that word; 1.7.7 and 1.7.8 said nothing again there.
+local SAID_AGAIN = { "^E MODS %d+ (.*)$" }
 local function known(lines)
-    local out = {}
+    local out, said = {}, {}
     for _, line in ipairs(lines) do
         local new = false
         for _, p in ipairs(NEW_WORDS) do
             new = new or line:find(p) ~= nil
+        end
+        for _, p in ipairs(SAID_AGAIN) do
+            local what = line:match(p)
+            if what then
+                new = new or said[p .. what] == true
+                said[p .. what] = true
+            end
         end
         if not new then
             out[#out + 1] = line

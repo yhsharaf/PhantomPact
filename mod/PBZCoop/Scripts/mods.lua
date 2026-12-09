@@ -553,17 +553,53 @@ return function(api)
         return r
     end
 
+    -- What goes as a link goes: the marks heard, and what was made of them (the next partner is compared anew). Not a
+    -- setup: see sameRun.
+    local function forget()
+        mods.incoming, mods.theirs, mods.result = {}, {}, {}
+    end
+
+    -- A setup is kept through a silence. A player in a loading screen is silent to this PC for five seconds and more,
+    -- and its own game, standing still, never saw the link go: it says nothing again, and a setup forgotten here was
+    -- gone from this PC's play log for the rest of the session (the read of 448). What ends one: that player starting
+    -- sync anew (S: another game run, or in a party someone else in that place), and this PC starting it anew
+    -- (coop.lua's start counts its runs: what the run before heard was of its players, and whoever is linked now is
+    -- told again, at once or as the link comes up).
+    -- Looked at before anything of a run is taken or read, by every way in here: a list taken first and the look made
+    -- after it (by the tick, five seconds on, past the quiet of a start) threw that list away, and a partner on 1.7.7
+    -- or 1.7.8, which says its list alone and once, was never compared.
+    local run, wasLinked, nextCheck, owed = nil, false, 0, false
+    local function sameRun()
+        if run ~= net.runs then
+            run, wasLinked, owed = net.runs, false, false
+            forget()
+            mods.setups, mods.buildsTold = {}, nil
+        end
+    end
+
+    -- Whose a word is. A player's number comes with an event in a party alone, the relay's own tag. With two players
+    -- there is one partner, whatever a line says of itself: a made-up tag is no second player, with a count of its own.
+    -- A tagged word can come ahead of the look that learns this is a party (coop.lua's watchParty, ten times a second,
+    -- after the events): the relay is asked then, or another guest's word was taken for the host's.
+    local function whoOf(from)
+        if from and not net.party and coop.watchParty then
+            coop.watchParty()
+        end
+        return net.party and from or 0
+    end
+
     coop.handlers.MODS = function(rest, from)
         if not mods.on then
             return
         end
+        sameRun()
         local id, part, parts, count, marks = (rest or ""):match("^(%d+) (%d+) (%d+) (%d+)%s*(.*)$")
         id, part, parts, count = tonumber(id), tonumber(part), tonumber(parts), tonumber(count)
         if not (id and part and parts and count) or parts < 1 or parts > MAX / PER_EVENT or part < 1 or part > parts
             or count > MAX then
             return
         end
-        local who = net.party and from or 0     -- (with two players there is one partner: see SETUP)
+        local who = whoOf(from)
         local got = mods.incoming[who]
         if not got or got.id ~= id or got.parts ~= parts then
             got = { id = id, parts = parts, text = {}, n = 0 }
@@ -643,27 +679,6 @@ return function(api)
         api.status.notify("builds", BUILDS_TIP, true)
     end
 
-    -- What goes as a link goes: the marks heard, and what was made of them (the next partner is compared anew). Not a
-    -- setup: see sameRun.
-    local function forget()
-        mods.incoming, mods.theirs, mods.result = {}, {}, {}
-    end
-
-    -- A setup is kept through a silence. A player in a loading screen is silent to this PC for five seconds and more,
-    -- and its own game, standing still, never saw the link go: it says nothing again, and a setup forgotten here was
-    -- gone from this PC's play log for the rest of the session (the read of 448). What ends one: that player starting
-    -- sync anew (S: another game run, or in a party someone else in that place), and this PC starting it anew
-    -- (coop.lua's start counts its runs: what the run before heard was of its players, and whoever is linked now is
-    -- told again, at once or as the link comes up).
-    local run, wasLinked, nextCheck, owed = nil, false, 0, false
-    local function sameRun()
-        if run ~= net.runs then
-            run, wasLinked, owed = net.runs, false, false
-            forget()
-            mods.setups, mods.buildsTold = {}, nil
-        end
-    end
-
     coop.handlers.SETUP = function(rest, from)
         if not mods.on then
             return
@@ -673,9 +688,7 @@ return function(api)
         if not version or #version > 16 or #size > 12 or #loader > 14 then
             return
         end
-        -- (A player's number comes with an event in a party alone, the relay's own tag. With two players there is one
-        -- partner, whatever a line says of itself: a made-up tag is no second player, with a count of its own.)
-        local who = net.party and from or 0
+        local who = whoOf(from)
         local text = version .. " " .. size .. " " .. loader
         if mods.setups[who] == text then
             return              -- (no news: it comes again at every link, and for everyone who joins)
@@ -735,7 +748,8 @@ return function(api)
     -- the tick, which never saw that link go, said nothing either. (So from 1.7.7 with the marks: a player who joined
     -- during another's load never heard that one's.)
     local function sayAgain()
-        owed = not mods.send()
+        mods.send()
+        owed = not (net.enabled and coop.linked())
     end
     -- And what was said from their place before isn't theirs now: another run of their game, or in a party someone
     -- else there. (The host over again, as a guest hears it with no number: its guests may come back in other places.)
@@ -743,8 +757,9 @@ return function(api)
     local syncStarted = coop.handlers.S
     coop.handlers.S = function(rest, from, ...)
         sameRun()
-        if net.party and from then
-            mods.setups[from] = nil
+        local who = whoOf(from)
+        if who ~= 0 then
+            mods.setups[who] = nil
         else
             mods.setups = {}
         end
@@ -786,6 +801,7 @@ return function(api)
     function mods.command(args)
         local word, rest = (args or ""):match("^%s*(%S*)%s*(.-)%s*$")
         word = (word or ""):lower()
+        sameRun()
         if word == "on" or word == "off" then
             mods.on = word == "on"
             if mods.on then

@@ -21463,7 +21463,37 @@ local function otherMods()
         and count(h.logs, "Mods check with") == 0 and tips(h, ".*mods") == 0,
         "no way to list a folder: no marks sent, nothing compared, no tip about mods it can't see")
     check(count(g.logs, "Mods check with") == 0 and tips(g, ".*mods") == 0, "and its partner, hearing none, says nothing")
+    -- (Its setup still goes at a partner's sync start, once: not once more by the tick, for the marks it can't send.)
+    local setups = count(h.sent, "^E SETUP")
+    h.env.PBZ.coop.handlers.S("", nil)
+    d:run(3)
+    check(count(h.sent, "^E SETUP") == setups + 1, "at a partner's sync start it says its setup once, not a second time for the marks it can't send ("
+        .. (count(h.sent, "^E SETUP") - setups) .. ")")
     allErrors(d)
+
+    -- A partner on 1.7.7 or 1.7.8 says its list alone, with no setup before it, and once. One that comes in the quiet
+    -- after this PC's own sync start, before the tick's first look at that run: compared, kept and told all the same.
+    -- (The read of 450's first fix: the look, made after the list, threw it away, and the tip found nothing.)
+    local o = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, function(pc, i)
+        if i == 1 then
+            -- (This host says nothing itself: the older partner's one word is put in by hand, below.)
+            pc.files["PhantomPact.ini"] = pc.files["PhantomPact.ini"] .. "ModsCheck = Off\n"
+        else
+            pc.mods = { paks = { { "zzz_Outfit_P.pak", 1000 } } }
+        end
+    end)
+    local og, put = o.pcs[2], false
+    o:run(30, function()
+        if not put and og.env.PBZ and og.env.PBZ.coop and og.env.PBZ.coop.net.enabled then
+            put = true
+            og.inbox[#og.inbox + 1] = "MODS 1 1 1 0"
+        end
+    end)
+    check(put and og.env.PBZ.mods.result[0] ~= nil
+        and count(og.logs, "Mods check with your partner: 0 the same; 1 of this PC's 1 aren't on theirs %(Outfit%)") == 1
+        and tips(og, "your partner doesn't have these mods of yours: Outfit%." .. ONLY_WHERE) == 1,
+        "a partner's list that came alone, right after this PC's sync start (1.7.7's and 1.7.8's way): compared, kept, and the tip told")
+    allErrors(o)
 
     -- Many mods: forty marks an event. Five of the host's forty-five aren't on the guest's PC.
     local f = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, function(pc, i)
@@ -21943,6 +21973,23 @@ local function partnersSetup()
     local ph, p2 = p.pcs[1].env.PBZ, p.pcs[2].env.PBZ
     check(ph.mods.setups[2] ~= nil and ph.mods.setups[3] ~= nil and ph.mods.setups[4] ~= nil and p2.mods.setups[0] ~= nil
         and p2.mods.setups[3] ~= nil and p2.mods.setups[4] ~= nil, "(a party's host has each guest's setup, a guest the host's and the other guests')")
+    -- A word of another guest that comes ahead of this PC's look that learns it is in a party (coop.lua's watchParty,
+    -- ten times a second, after the events): the relay is asked then. (The read of 450's first fix: taken for the
+    -- host's, it was written over the host's setup, or left as no news and that guest never named.)
+    local p3 = p.pcs[3].env.PBZ
+    local hostWas = p3.mods.setups[0]
+    p3.coop.net.party = nil                         -- (as before that look)
+    p3.coop.handlers.SETUP("9.9.9 485600760 3.0.1", 2)
+    check(p3.coop.net.party ~= nil and p3.mods.setups[2] == "9.9.9 485600760 3.0.1" and hostWas ~= nil and p3.mods.setups[0] == hostWas,
+        "a guest's setup that comes before this PC knows it is in a party: the relay is asked, and it is that guest's, not the host's")
+    p3.coop.net.party = nil
+    p3.coop.handlers.MODS("9 1 1 1 p0123456789abcdef", 2)
+    check(p3.mods.theirs[2] ~= nil and #p3.mods.theirs[2].marks == 1 and (p3.mods.theirs[0] == nil or #p3.mods.theirs[0].marks == 0),
+        "and so its mods' marks")
+    p3.coop.net.party = nil
+    p3.coop.handlers.S("", 4)
+    check(p3.mods.setups[4] == nil and p3.mods.setups[0] == hostWas and p3.mods.setups[2] ~= nil,
+        "and its sync start: that guest's setup alone goes, the host's stays")
     ph.coop.handlers.S("", 3)
     check(ph.mods.setups[3] == nil and ph.mods.setups[2] ~= nil and ph.mods.setups[4] ~= nil,
         "a party's player 3 starts sync anew: what was said from that place goes, the other players' stays")
