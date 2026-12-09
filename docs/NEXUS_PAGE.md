@@ -170,6 +170,7 @@ Online co-op needs none of these pad steps. If your pads stop working in other g
 [*]Cutscenes, dialogue, spending dust, quests and story progress aren’t shared yet
 [*]Don’t press Ctrl+R (UE4SS hot reload) while playing together: restart the game instead
 [*]Other mods: what a mod changes (an outfit, a weapon’s look) shows on your partner’s screen only if they install the same mod too. When you connect, Phantom Pact tells you which of your mods your partner doesn’t have (1.7.7)
+[*]Something went wrong while playing? Press F7 when it happens, then post the newest file from [b]ue4ss\Mods\PBZCoop\logs[/b] in the Bugs tab. The play log records only from that press on (1.7.9)
 [/list]
 
 [line]
@@ -192,7 +193,8 @@ Online co-op needs none of these pad steps. If your pads stop working in other g
 [*][b]EXACG[/b], for the 4-player work ([url=https://github.com/EXACG][color=#ff2222]EXACG on GitHub[/color][/url])
 [*][b]appdoze[/b], for the security review and code ([url=https://github.com/appdoze][color=#ff2222]appdoze on GitHub[/color][/url])
 [*][b]YCCCode[/b], for the stuck pickup card and Dragon Pillar boss fixes ([url=https://github.com/YCCCode][color=#ff2222]YCCCode on GitHub[/color][/url])
-[*][b]XxaymanXx[/b], for the co-op sync fixes of 1.7.6 ([url=https://github.com/XxaymanXx][color=#ff2222]XxaymanXx on GitHub[/color][/url])
+[*][b]XxaymanXx[/b], for the co-op sync fixes of 1.7.6, and the boss fight reset notice and the world layers of 1.7.9 ([url=https://github.com/XxaymanXx][color=#ff2222]XxaymanXx on GitHub[/color][/url])
+[*][b]Reliacrt[/b], for the UE4SS 4.0.0 sound crash fix of 1.7.9 ([url=https://github.com/Reliacrt][color=#ff2222]Reliacrt on GitHub[/color][/url])
 [*][b]The UE4SS team[/b] ([url=https://github.com/UE4SS-RE/RE-UE4SS][color=#ff2222]RE-UE4SS on GitHub[/color][/url])
 [*][b]S-GAME and the game’s developers[/b] for Phantom Blade Zero
 [/list]

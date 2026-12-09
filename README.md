@@ -105,7 +105,10 @@ plug in two pads (`Role = Local` in the ini does the same): see [docs/LOCAL_COOP
 - **[XxaymanXx](https://github.com/XxaymanXx)**, for the co-op sync fixes of PR #20: finishing moves shared between
   the players, enemies' projectiles and boss summons on the guest's screen, shield breaks and parries in step, doors
   opened for both, a partner's summoned allies and Phantom Edge shown, smoother partner and enemy movement, and boss
-  bars that no longer stay behind
+  bars that no longer stay behind; and for two parts of PR #25: the notice when the game itself resets a boss fight,
+  with a warning at the arena's edge, and places the story changes kept the same in both worlds (`WorldLayers`)
+- **[Reliacrt](https://github.com/Reliacrt)**, for the fix of PR #26: a partner's sounds no longer take the game down
+  on UE4SS 4.0.0
 - **Vercadi**, for UE4SS for Phantom Blade Zero, which made modding this game possible
 - **The UE4SS team** ([RE-UE4SS](https://github.com/UE4SS-RE/RE-UE4SS))
 - **S-GAME and the game's developers** for Phantom Blade Zero
