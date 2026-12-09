@@ -85,6 +85,7 @@ return {
         ["packets refused: both PCs need the same Secret in PhantomPact.ini (or both none), and their clocks within two minutes of each other."] = "رُفض الاتصال: يجب أن تتطابق كلمة المرور (Secret) في PhantomPact.ini على الجهازين (أو تُترك فارغة على كليهما)، وأن يقل الفرق بين ساعتيهما عن دقيقتين.",  -- tip.conn.secret
         ["Steam is relaying this connection, which adds delay. A direct one needs SteamDirect = On on both PCs and routers that allow it."] = "يمر هذا الاتصال عبر وسيط من Steam، مما يزيد التأخير. الاتصال المباشر يحتاج إلى SteamDirect = On على الجهازين، وإلى راوترات تسمح به.",  -- tip.conn.steam_relay
         -- the play log (playlog.lua)
+        -- a boss fight the game reset, and the arena's edge (fightedge.lua)
         -- other mods (mods.lua)
         -- no Chinese: the tip's head (status.lua says it on its own), the partner, local co-op (F4)
         ["Phantom Pact: "] = "Phantom Pact: ",  -- tip.prefix

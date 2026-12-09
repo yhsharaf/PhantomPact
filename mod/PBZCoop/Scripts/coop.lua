@@ -39,6 +39,11 @@
 --     since 1.7.7 (mods.lua). A version before it has no handler and leaves it:
 --       MODS <id> <part> <parts> <count> <mark>...   the other mods on the sender's PC, a mark each (two hashes: its
 --                            name, and its name with its size), for the mods check: no name and no file goes across
+--     since 1.7.9 (fightedge.lua, from pull request 25, by XxaymanXx). A version before it has no handler and leaves it:
+--       FRS <enemy>          from the game that runs this boss: the game ended its fight with nobody down or resting,
+--                            and the boss is whole again (said on the screen there, and here on this word)
+--       FOUT <enemy>         from the game that runs this boss: its own player is past the arena's wall line while
+--                            the walls are down (the others are told their partner is)
 --
 -- Roles: the host's world is the truth for enemies (positions, health, deaths); the client mirrors it and
 -- reports its own hits. Each side shows the other's player as a "ghost" Hun steered by movement input.
@@ -7727,6 +7732,7 @@ return function(api)
             return enemyByName
         end,
         restListeners = restListeners,
+        handover = handover,        -- (fightedge.lua: which game runs a boss)
         isHost = isHost,
         localPawn = localPawn,
         partners = partners,

@@ -44,6 +44,8 @@ LINES = [
                   "tip.pvp.loadout_next"]),
     ("the connection", ["tip.conn.nobody_joined", "tip.conn.secret", "tip.conn.steam_relay"]),
     ("the play log (playlog.lua)", ["tip.playlog.marked", "tip.playlog.records"]),
+    ("a boss fight the game reset, and the arena's edge (fightedge.lua)",
+     ["tip.fight.reset", "tip.fight.edge_you", "tip.fight.edge_partner"]),
     ("other mods (mods.lua)", ["tip.mods.party"]),
     ("no Chinese: the tip's head (status.lua says it on its own), the partner, local co-op (F4)",
      ["tip.prefix", "tip.conn.connected_signed", "tip.conn.connected", "tip.partner.quest_step", "local.tip.close_menu",

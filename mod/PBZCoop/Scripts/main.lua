@@ -626,6 +626,7 @@ api.prologue = dofile(SCRIPT_DIR .. "prologue.lua")(api)
 api.qte = dofile(SCRIPT_DIR .. "qte.lua")(api)
 api.lesson = dofile(SCRIPT_DIR .. "lesson.lua")(api)
 api.mods = dofile(SCRIPT_DIR .. "mods.lua")(api)
+api.fightedge = dofile(SCRIPT_DIR .. "fightedge.lua")(api)
 local net = coop.net
 
 -- Helpers for the "eval" command, so test snippets can reuse the mod's functions.
@@ -668,6 +669,7 @@ PBZ = {
     localcoop = api.localcoop,
     puppets = api.puppets,
     mods = api.mods,
+    fightedge = api.fightedge,
 }
 
 -- Command file: lets a developer drive tests from outside the game. Write one command per line

@@ -114,6 +114,13 @@ return function(scriptDir)
         -- the play log (playlog.lua)
         ["marked in the play log."] = "已在游玩日志中做了标记。",
         ["the play log records from now. F7 marks a moment in it."] = "游玩日志从现在开始记录。按 F7 可在其中做标记。",
+        -- a boss fight the game reset, and the arena's edge (fightedge.lua)
+        ["the boss fight reset with nobody down: the boss is whole again. Someone likely left the arena: stay inside it, even when its walls are down."] =
+            "首领战在无人倒下的情况下重置了:首领已回满血。很可能有人离开了场地:即使雾墙消失,也请留在场地内。",
+        ["you're past the arena's edge and its walls are down: get back in, or the game may end the fight and make the boss whole again."] =
+            "你已越过场地边界,雾墙也已消失:请尽快回到场地内,否则游戏可能结束战斗并让首领回满血。",
+        ["your partner is past the arena's edge: the game may end the fight and make the boss whole again."] =
+            "队友已越过场地边界:游戏可能结束战斗并让首领回满血。",
     }
 
     -- Parts of lines, in this order. What's around them stays as it is.

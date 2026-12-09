@@ -14702,7 +14702,7 @@ local function elsewhere()
 end
 
 -- 442. The game runs its respawn step for a player it sets down at a bell alive as well (the map's way to a bell, a
--- talisman's, a domain's way out), the refresh twice in that frame. Read as a death and a bell rest at once, it
+-- Traversal Talisman's, and the way out of a Dragon Pillar's place), the refresh twice in that frame. Read as a death and a bell rest at once, it
 -- refreshed the other player's world by hand under them, ended their fights and wiped who had killed what in both:
 -- "a teammate rings the bell to upgrade abilities while the other player goes off to fight monsters ... all monsters get
 -- wiped out" (Nexus, 12-01, on 1.7.8; issue 21's log has both words at each of its three trips).
@@ -14854,6 +14854,432 @@ local function aTripIsNoRest()
     p:run(2)
     check(told(ph) == 0 and refreshes(ph) + refreshes(pa) + refreshes(pb) + refreshes(pc4) == was, "nor for the host's")
     allErrors(p)
+end
+
+-- 443. Issue 24: the game ends a boss fight for its own player's leaving the arena (the Scavenger's third phase takes the
+-- fog wall down), the boss whole again and the fight on again 4 s later. Nobody had died or rested, and on both screens
+-- it read as the mod refilling the boss. (fightedge.lua, from pull request 25 by XxaymanXx.)
+local function aFightTheGameReset()
+    part("a boss fight the game reset, and the arena's edge")
+    local RESET = "Status: the boss fight reset with nobody down: the boss is whole again%. Someone likely left the arena"
+    local OUT = "Status: you're past the arena's edge and its walls are down"
+    local PARTNER_OUT = "Status: your partner is past the arena's edge"
+    local function ai(boss, state)
+        field(field(boss, "Controller"), "SGameAIComponent").CurrentStateTag = state
+            and { TagName = { ToString = function() return state end } } or nil
+    end
+    local function said(pc)
+        return count(pc.logs, RESET)
+    end
+    local function told(pc)
+        return count(pc.sent, "^E FRS sp:boss$")
+    end
+    local function fe(pc)
+        return pc.env.PBZ.fightedge
+    end
+
+    -- The host's fight, the guest in it beside them, the boss at 30% of its health: a gate at x = 2000 in both worlds
+    -- (or at gateX), the arena beyond it. state: what the game says its boss does (nil: it doesn't say). shut: whether
+    -- the game shuts its wall for the fight. ring: a wall all the way round instead, 20 m by 20 m. noPoints: the walls'
+    -- splines give no points (the calls aren't there).
+    local function fight(state, shut, ring, gateX, noPoints)
+        local s, h, g = pair()
+        local hw, gw
+        local x = gateX or 2000
+        if ring then
+            local pts = { { 2000, 2000 }, { 4000, 2000 }, { 4000, 4000 }, { 2000, 4000 } }
+            hw, gw = Fake.fogRing(h, pts, 100), Fake.fogRing(g, pts, 100)
+        else
+            hw, gw = Fake.fogWall(h, x, 0, x, 6000, 100), Fake.fogWall(g, x, 0, x, 6000, 100)
+        end
+        if noPoints then
+            for _, w in ipairs({ hw, gw }) do
+                local spline = rawget(field(w, "Spline"), "__fields")
+                spline.GetNumberOfSplinePoints, spline.GetLocationAtSplinePoint, spline.IsClosedLoop = nil, nil, nil
+            end
+        end
+        Session.moveTo(h, 2800, 3000)
+        Session.moveTo(g, 2700, 2800)
+        s:run(1)
+        local boss = Session.enemyOn(h, "boss")
+        ai(boss, state)
+        h.hudLayout:RegisterBossHPBar(boss)
+        if shut ~= false then
+            hw["Close By Mob Script"](hw)
+        end
+        s:run(3)
+        local _, most = Fake.health(boss)
+        Fake.setHealth(boss, most * 0.3)
+        s:run(3)
+        return s, h, g, boss, most, hw, gw
+    end
+    -- The game takes the bar down and opens its wall, and 1.5 s on its boss is whole; 2.5 s more go by.
+    local function ends(s, h, boss, most, hw)
+        h.hudLayout:UnRegisterBossHPBar(boss)
+        hw:OpenByMobScript()
+        s:run(1.5)
+        Fake.setHealth(boss, most)
+        s:run(2.5)
+    end
+
+    -- The report's: the boss goes off combat, the fight ends, the boss is whole, and 4 s later the fight is on again.
+    local s, h, g, boss, most, hw = fight("AI.State.Combat")
+    check(fe(h).runsHere("sp:boss") == true and fe(g).runsHere("sp:boss") == false and g.env.PBZ.game.bossFightActive(),
+        "(the host's game runs the boss, and the guest is shown the fight)")
+    ai(boss, "AI.State.Idle")
+    ends(s, h, boss, most, hw)
+    check(said(h) == 1 and count(h.logs, "The fight with sp:boss reset with nobody down or resting: the game ended it") == 1,
+        "a fight the game ended, its boss off combat and whole again with nobody down: said as a reset, once")
+    check(told(h) == 1 and told(g) == 0, "by the game that runs the boss, which tells the other")
+    check(said(g) == 1 and count(g.logs, "says the game that runs its boss") == 1, "the guest says it too, once, on that word")
+    check(count(g.logs, "this game doesn't run it%. The one that does says whether that was a reset") <= 1
+        and fe(g).resets == 1, "and not of its own accord as well")
+    ai(boss, "AI.State.Combat")
+    h.hudLayout:RegisterBossHPBar(boss)
+    hw["Close By Mob Script"](hw)
+    s:run(12)
+    check(said(h) == 1 and said(g) == 1 and told(h) == 1, "the fight on again: nothing more is said")
+    -- Out of the arena again a quarter of a minute after the first, and once more half a minute after that.
+    Fake.setHealth(boss, most * 0.5)
+    s:run(2)
+    ai(boss, "AI.State.Idle")
+    ends(s, h, boss, most, hw)
+    check(said(h) == 1 and told(h) == 1 and said(g) == 1, "a second reset within half a minute of one said: not said again")
+    ai(boss, "AI.State.Combat")
+    h.hudLayout:RegisterBossHPBar(boss)
+    s:run(25)
+    Fake.setHealth(boss, most * 0.5)
+    s:run(2)
+    ai(boss, "AI.State.Idle")
+    ends(s, h, boss, most, hw)
+    check(said(h) == 2 and told(h) == 2 and said(g) == 2, "one later is, on both screens, within the minute or not")
+    allErrors(s)
+
+    -- A boss hardly touched: whole again is no news.
+    local i, ih, ig, iboss, imost, ihw = fight("AI.State.Combat")
+    Fake.setHealth(iboss, imost * 0.93)
+    i:run(3)
+    ai(iboss, "AI.State.Idle")
+    ends(i, ih, iboss, imost, ihw)
+    i:run(2)
+    check(said(ih) == 0 and told(ih) == 0 and said(ig) == 0, "a boss that had lost under a tenth of its health: nothing said")
+    allErrors(i)
+
+    -- A phase of the boss's own: its bar gone four seconds and its health filled while it fought on.
+    local p, ph, pg, pboss, pmost = fight("AI.State.Combat")
+    ph.hudLayout:UnRegisterBossHPBar(pboss)
+    p:run(1.5)
+    Fake.setHealth(pboss, pmost)
+    p:run(2.5)
+    ph.hudLayout:RegisterBossHPBar(pboss)
+    p:run(9)
+    check(said(ph) == 0 and told(ph) == 0 and said(pg) == 0,
+        "a boss that fought on, its bar gone four seconds and its health filled: a phase of its own, nothing said")
+    check(count(ph.logs, "A phase of its own, not a reset: nothing said%.") == 1, "and the log has it, once")
+    allErrors(p)
+
+    -- Seen off combat a moment later only: still a reset.
+    local l, lh, lg, lboss, lmost, lhw = fight("AI.State.Combat")
+    lh.hudLayout:UnRegisterBossHPBar(lboss)
+    lhw:OpenByMobScript()
+    l:run(1.5)
+    Fake.setHealth(lboss, lmost)
+    l:run(1.5)
+    check(said(lh) == 0, "(whole, and fighting on as far as the game says: not said yet)")
+    ai(lboss, "AI.State.Search")
+    l:run(2)
+    check(said(lh) == 1 and told(lh) == 1 and said(lg) == 1, "the boss seen off combat a moment after its bar went: a reset")
+    allErrors(l)
+
+    -- Where the game doesn't say what its boss does, the bar is all there is.
+    local q, qh, qg, qboss, qmost, qhw = fight(nil)
+    ends(q, qh, qboss, qmost, qhw)
+    q:run(1)            -- (2.5 s with no bar, from the look that saw it gone, to the look after)
+    check(said(qh) == 1 and told(qh) == 1 and said(qg) == 1,
+        "the game silent on what its boss does: its bar gone some seconds and the boss whole is a reset")
+    allErrors(q)
+    local r, rh, _, rboss, rmost = fight(nil)
+    rh.hudLayout:UnRegisterBossHPBar(rboss)
+    r:run(0.8)
+    Fake.setHealth(rboss, rmost)
+    r:run(0.8)
+    rh.hudLayout:RegisterBossHPBar(rboss)
+    r:run(10)
+    check(said(rh) == 0 and told(rh) == 0, "its bar back within two seconds: the same fight, nothing said")
+    allErrors(r)
+
+    -- A boss that didn't go back whole: no reset.
+    local n, nh, _, nboss, nmost, nhw = fight("AI.State.Combat")
+    ai(nboss, "AI.State.Idle")
+    nh.hudLayout:UnRegisterBossHPBar(nboss)
+    nhw:OpenByMobScript()
+    n:run(1.5)
+    Fake.setHealth(nboss, nmost * 0.6)
+    n:run(9)
+    check(said(nh) == 0 and told(nh) == 0, "a fight over with its boss not whole again: no reset")
+    allErrors(n)
+
+    -- Someone down, a rest, a trip, a scene: the boss whole again is the game's own doing for those, and said nowhere.
+    local d, dh, dg, dboss, dmost, dhw = fight("AI.State.Combat")
+    Session.die(dh)
+    ai(dboss, "AI.State.Idle")
+    ends(d, dh, dboss, dmost, dhw)
+    d:run(4)
+    check(said(dh) == 0 and told(dh) == 0 and said(dg) == 0, "the host down as the fight ends: no reset to say")
+    check(count(dh.logs, "The fight with sp:boss ended and its boss is whole again .-, after you were down%.") == 1,
+        "the log has why")
+    allErrors(d)
+    local e, eh, eg, eboss, emost, ehw = fight("AI.State.Combat")
+    Session.die(eg)
+    e:run(2)
+    ai(eboss, "AI.State.Idle")
+    ends(e, eh, eboss, emost, ehw)
+    e:run(4)
+    check(said(eh) == 0 and told(eh) == 0 and said(eg) == 0, "the guest down: none either")
+    allErrors(e)
+    local b, bh, bg, bboss, bmost, bhw = fight("AI.State.Combat")
+    Session.bell(bg)
+    b:run(3)
+    Fake.setHealth(bboss, bmost * 0.3)
+    b:run(2)
+    ai(bboss, "AI.State.Idle")
+    ends(b, bh, bboss, bmost, bhw)
+    b:run(4)
+    check(said(bh) == 0 and told(bh) == 0 and said(bg) == 0, "a rest at a bell a moment before: none")
+    allErrors(b)
+    local t, th, tg = fight("AI.State.Combat")
+    Session.tripped(th)
+    t:run(8)
+    check(said(th) == 0 and told(th) == 0 and said(tg) == 0, "the host's trip to a bell in the fight: none")
+    allErrors(t)
+    local c, ch, cg, cboss, cmost = fight("AI.State.Combat")
+    Session.scene(ch, true)
+    ai(cboss, "AI.State.Idle")
+    ch.hudLayout:UnRegisterBossHPBar(cboss)
+    c:run(1.5)
+    Fake.setHealth(cboss, cmost)
+    c:run(2.5)
+    Session.scene(ch, false)
+    ai(cboss, "AI.State.Combat")
+    ch.hudLayout:RegisterBossHPBar(cboss)
+    c:run(10)
+    check(said(ch) == 0 and told(ch) == 0 and said(cg) == 0, "a scene as the bar went, the boss idle for it: a phase's, none")
+    allErrors(c)
+
+    -- The guest's own fight, the host away: the guest's game runs the boss, and is the one to say.
+    local u, uh, ug = pair()
+    Session.moveTo(ug, 2800, 3000)
+    u:run(3)
+    local onG = Session.enemyOn(ug, "boss")
+    ai(onG, "AI.State.Combat")
+    ug.hudLayout:RegisterBossHPBar(onG)
+    u:run(5)
+    local _, umost = Fake.health(onG)
+    Fake.setHealth(onG, umost * 0.3)
+    u:run(3)
+    check(fe(ug).runsHere("sp:boss") == true and fe(uh).runsHere("sp:boss") == false and net(ug).mine["sp:boss"] == true,
+        "(the guest's game runs the boss)")
+    ai(onG, "AI.State.Idle")
+    ug.hudLayout:UnRegisterBossHPBar(onG)
+    u:run(1.5)
+    Fake.setHealth(onG, umost)
+    u:run(4)
+    check(said(ug) == 1 and count(ug.sent, "^E FRS sp:boss$") == 1,
+        "a guest's own fight, run by its game: the guest says the reset, and tells the host")
+    check(said(uh) == 1 and told(uh) == 0, "who says it on that word")
+    allErrors(u)
+
+    -- A party: the host's game runs the boss, and every guest hears of it.
+    local P = party()
+    local Ph = P.pcs[1]
+    for i, pc in ipairs(P.pcs) do
+        Session.moveTo(pc, 2500 + i * 80, 2900)
+    end
+    P:run(1)
+    local Pboss = Session.enemyOn(Ph, "boss")
+    ai(Pboss, "AI.State.Combat")
+    Ph.hudLayout:RegisterBossHPBar(Pboss)
+    P:run(3)
+    local _, Pmost = Fake.health(Pboss)
+    Fake.setHealth(Pboss, Pmost * 0.3)
+    P:run(3)
+    ai(Pboss, "AI.State.Idle")
+    Ph.hudLayout:UnRegisterBossHPBar(Pboss)
+    P:run(1.5)
+    Fake.setHealth(Pboss, Pmost)
+    P:run(4)
+    check(said(Ph) == 1 and count(Ph.sent, "FRS sp:boss$") == 1 and everyone(P, function(pc) return said(pc) == 1 end, 2),
+        "a party of four: the host's game says the reset, and each guest on its word, once")
+    allErrors(P)
+
+    -- A party, the host away: a guest's fight with a boss asleep on the host. That guest's game runs a copy of its own,
+    -- on the host's health all the same: whatever that game does with its copy fills no boss, and nobody says a thing.
+    local A = party({ { "boss", "BP_Monster_Boss_C", 3000.0, 3000.0, 100.0, 5000, 400, true } })
+    local Ah, Aa, Ab, Ac = A.pcs[1], A.pcs[2], A.pcs[3], A.pcs[4]
+    Session.moveTo(Ah, -6000, 0)
+    Session.moveTo(Aa, -5800, 100)
+    Session.moveTo(Ab, 2900, 2900)
+    Session.moveTo(Ac, -5900, -200)
+    A:run(3)
+    local onB = Session.enemyOn(Ab, "boss")
+    ai(onB, "AI.State.Combat")
+    Ab.hudLayout:RegisterBossHPBar(onB)
+    A:run(3)
+    check((net(Ab).remoteEnemies["sp:boss"] or {}).Asleep == true and fe(Ah).runsHere("sp:boss") == false
+        and fe(Ab).runsHere("sp:boss") == false and fe(Aa).runsHere("sp:boss") == false,
+        "(a party, a guest's fight with a boss asleep on the host: no one game is the one to say)")
+    local left = select(1, Fake.health(onB))
+    swing(Ab, onB, left * 0.3)
+    A:run(3)
+    ai(onB, "AI.State.Idle")
+    Ab.hudLayout:UnRegisterBossHPBar(onB)
+    A:run(1.5)
+    Fake.setHealth(onB, left)
+    A:run(5)
+    check(everyone(A, function(pc) return fe(pc).resets == 0 and count(pc.sent, "FRS") == 0 end),
+        "that guest's game ends its fight and fills its copy: said by nobody, told to nobody")
+    allErrors(A)
+
+    -- A partner on a version that hasn't the words: they're dropped there, and nothing goes wrong.
+    local a, ah, ag, aboss, amost, ahw = fight("AI.State.Combat")
+    ag.env.PBZ.coop.handlers.FRS, ag.env.PBZ.coop.handlers.FOUT = nil, nil
+    ahw:OpenByMobScript()
+    Session.moveTo(ah, 1500, 3000)
+    a:run(4)
+    Session.moveTo(ah, 2800, 3000)
+    ai(aboss, "AI.State.Idle")
+    ends(a, ah, aboss, amost, ahw)
+    check(said(ah) == 1 and count(ah.logs, OUT) == 1 and said(ag) == 0 and count(ag.logs, PARTNER_OUT) == 0,
+        "a guest whose version hasn't the two words: the host says its own, the guest nothing")
+    allErrors(a, "and no script error on either")
+
+    -- fightedge.on = false: nothing is looked at.
+    local z, zh, zg, zboss, zmost, zhw = fight("AI.State.Combat")
+    fe(zh).on = false
+    zhw:OpenByMobScript()
+    Session.moveTo(zh, 1500, 3000)
+    z:run(4)
+    Session.moveTo(zh, 2800, 3000)
+    ai(zboss, "AI.State.Idle")
+    ends(z, zh, zboss, zmost, zhw)
+    z:run(3)
+    check(fe(zh).resets == 0 and fe(zh).warned == 0 and told(zh) == 0 and said(zg) == 0 and count(zg.logs, PARTNER_OUT) == 0,
+        "turned off on the host (fightedge.on = false): nothing is said or told")
+    allErrors(z)
+
+    -- The arena's edge. A phase takes the host's wall down with the fight going on; the guest's copy of it stays shut,
+    -- the mod's own for the host's fight.
+    local w, wh, wg, _, _, whw, wgw = fight("AI.State.Combat")
+    check(field(wgw, "closed") == true, "(the guest's copy of the wall is shut for the host's fight)")
+    Session.moveTo(wh, 1500, 3000)
+    w:run(4)
+    check(fe(wh).warned == 0 and fe(wg).warned == 0, "past the wall's line with the wall up, as only the sim lets them: nothing said")
+    Session.moveTo(wh, 2800, 3000)
+    whw:OpenByMobScript()
+    w:run(4)
+    check(fe(wh).warned == 0 and fe(wg).warned == 0, "the wall down in a phase, both players inside: nothing said")
+    Session.moveTo(wh, 1500, 3000)
+    w:run(0.5)
+    check(fe(wh).warned == 0, "a step past the line: not at once")
+    w:run(3.5)
+    check(count(wh.logs, OUT) == 1 and count(wh.sent, "^E FOUT sp:boss$") == 1 and count(wh.logs, PARTNER_OUT) == 0,
+        "the host past the line with the wall down: told so on screen, and the guest's game told")
+    check(count(wg.logs, PARTNER_OUT) == 1 and count(wg.logs, OUT) == 0 and count(wg.sent, "^E FOUT ") == 0,
+        "the guest is told their partner is past the arena's edge")
+    w:run(200)
+    check(fe(wh).warned == 3 and count(wh.sent, "^E FOUT sp:boss$") == 3,
+        "out there for minutes: three times a fight at most, a minute apart")
+    Session.moveTo(wh, 2800, 3000)
+    w:run(3)
+    Session.moveTo(wh, 1500, 3000)
+    w:run(70)
+    check(fe(wh).warned == 3, "nor again in that fight, in and out once more")
+    allErrors(w)
+
+    -- A gate that merely stands near a fight in the open, never shut for it.
+    local o, oh, og = fight("AI.State.Combat", false)
+    Session.moveTo(oh, 1500, 3000)
+    o:run(5)
+    check(fe(oh).warned == 0 and fe(og).warned == 0, "a gate near a fight that never shut it: nothing said of its line")
+    allErrors(o)
+
+    -- The guest past the line: the host's game doesn't end its fight for a partner's figure.
+    local x, xh, xg, _, _, xhw, xgw = fight("AI.State.Combat")
+    xhw:OpenByMobScript()
+    xgw:OpenByMobScript()               -- (were the guest's copy of the wall down as well)
+    Session.moveTo(xg, 1500, 3000)
+    x:run(5)
+    check(field(xgw, "closed") == false and fe(xh).warned == 0 and fe(xg).warned == 0 and count(xg.sent, "^E FOUT ") == 0,
+        "the guest past the line in the host's fight, no wall up in either world: nothing said to either")
+    allErrors(x)
+
+    -- The guest elsewhere: the host's step past the line is their news while that fight's bar is on their screen.
+    local m, mh, mg, _, _, mhw = fight("AI.State.Combat")
+    Session.moveTo(mg, -30000, 0)
+    m:run(8)
+    mhw:OpenByMobScript()
+    Session.moveTo(mh, 1500, 3000)
+    m:run(4)
+    check(mg.env.PBZ.game.bossFightActive() and count(mh.logs, OUT) == 1 and count(mg.logs, PARTNER_OUT) == 1,
+        "the guest 300 m off, the fight's bar still on their screen: told of their partner's step too")
+    mg.hudLayout:UnRegisterBossHPBar(Session.enemyOn(mg, "boss"))       -- (and with no bar for it there)
+    m:run(64)
+    check(count(mh.logs, OUT) == 2 and count(mg.logs, PARTNER_OUT) == 1 and not mg.env.PBZ.game.bossFightActive(),
+        "a guest shown no fight isn't told of it")
+    allErrors(m)
+
+    -- A gate 70 m from the boss is no wall of its arena.
+    local far, farh, farg, _, _, farw = fight("AI.State.Combat", nil, nil, -4000)
+    farw:OpenByMobScript()
+    Session.moveTo(farh, -4500, 3000)
+    far:run(5)
+    check(fe(farh).warned == 0 and fe(farg).warned == 0 and count(farh.logs, "Arena edge: no fog wall near sp:boss to go by") == 1,
+        "a gate 70 m from where the boss stood: not its arena's, and the log says there's none to go by")
+    allErrors(far)
+
+    -- A wall all the way round.
+    local k, kh, kg, _, _, khw = fight("AI.State.Combat", nil, true)
+    khw:OpenByMobScript()
+    k:run(3)
+    check(fe(kh).warned == 0, "a ring of wall, down, the host inside it: nothing said")
+    Session.moveTo(kh, 1500, 3000)
+    k:run(4)
+    check(count(kh.logs, OUT) == 1 and count(kg.logs, PARTNER_OUT) == 1, "the host out of the ring: told, and the guest of it")
+    allErrors(k)
+    local j, jh, jg, _, _, jhw = fight("AI.State.Combat", nil, true)
+    jhw:OpenByMobScript()
+    Session.moveTo(jh, -30000, 3000)
+    j:run(5)
+    check(fe(jh).warned == 0 and fe(jg).warned == 0, "320 m from the ring: past nothing")
+    allErrors(j)
+
+    -- A spline that gives no points (those calls unseen in the game so far): a gate all the same, by its nearest point
+    -- and its right-hand side.
+    local np, nph, npg, _, _, nphw = fight("AI.State.Combat", nil, nil, nil, true)
+    nphw:OpenByMobScript()
+    np:run(3)
+    check(fe(nph).warned == 0 and count(nph.logs, "Arena edge: no fog wall near") == 0,
+        "a wall whose spline gives no points: its arena's wall still, and inside it nothing is said")
+    Session.moveTo(nph, 1500, 3000)
+    np:run(4)
+    check(count(nph.logs, OUT) == 1 and count(npg.logs, PARTNER_OUT) == 1, "past its line: told, and the guest of it")
+    allErrors(np)
+
+    -- A wall that isn't that wall any more (gone from this world, or its place another's): nothing to go by.
+    local y, yh, yg, _, _, yhw = fight("AI.State.Combat")
+    yhw:OpenByMobScript()
+    rawset(yhw, "__alive", false)
+    Session.moveTo(yh, 1500, 3000)
+    y:run(5)
+    check(fe(yh).warned == 0 and fe(yg).warned == 0, "the wall gone from this world: nothing said")
+    allErrors(y)
+    local v, vh, vg, _, _, vhw = fight("AI.State.Combat")
+    vhw:OpenByMobScript()
+    rawset(vhw, "__name", "BP_FogDoor_C_77")
+    Session.moveTo(vh, 1500, 3000)
+    v:run(5)
+    check(fe(vh).warned == 0 and fe(vg).warned == 0, "another wall in its place, by its name: nothing said")
+    allErrors(v)
 end
 
 local function lateJoiner()
@@ -20079,6 +20505,7 @@ return function(print_, scripts)
     localOptions()
     elsewhere()
     aTripIsNoRest()
+    aFightTheGameReset()
     travel()
     hatred()
     focus()

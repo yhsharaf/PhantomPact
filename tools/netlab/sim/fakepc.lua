@@ -475,6 +475,11 @@ function Fake.fogWall(pc, x1, y1, x2, y2, z)
             return { X = x1 + dx * t, Y = y1 + dy * t, Z = z }
         end,
         FindRightVectorClosestToWorldLocation = function() return { X = -dy / len, Y = dx / len, Z = 0 } end,
+        GetNumberOfSplinePoints = function() return 2 end,
+        GetLocationAtSplinePoint = function(_, i)
+            return i == 0 and { X = x1, Y = y1, Z = z } or { X = x2, Y = y2, Z = z }
+        end,
+        IsClosedLoop = function() return false end,
     })
     local wall = object(pc, "BP_FogDoor_C", { Spline = spline, closed = false })
     local mesh = object(pc, "SplineMeshComponent")
@@ -484,6 +489,47 @@ function Fake.fogWall(pc, x1, y1, x2, y2, z)
         ["Close By Mob Script"] = function(self) put(self, "closed", true) end,
         OpenByMobScript = function(self) put(self, "closed", false) end })
     pc.fogWalls = pc.fogWalls or {}
+    rawset(wall, "__name", "BP_FogDoor_C_" .. (#pc.fogWalls + 1))
+    pc.fogWalls[#pc.fogWalls + 1] = wall
+    return wall
+end
+
+-- A fog wall all the way round an arena: a closed spline through the points given ({ x, y } each, in order), laid at z.
+-- Open until closed, as Fake.fogWall's.
+function Fake.fogRing(pc, pts, z)
+    local function nearest(at)
+        local best, bestGap, bestRight = nil, math.huge, nil
+        for i = 1, #pts do
+            local a, b = pts[i], pts[i % #pts + 1]
+            local dx, dy = b[1] - a[1], b[2] - a[2]
+            local len2 = dx * dx + dy * dy
+            local t = math.max(0, math.min(1, ((at.X - a[1]) * dx + (at.Y - a[2]) * dy) / len2))
+            local x, y = a[1] + dx * t, a[2] + dy * t
+            local gap = (at.X - x) ^ 2 + (at.Y - y) ^ 2
+            if gap < bestGap then
+                local len = math.sqrt(len2)
+                best, bestGap, bestRight = { X = x, Y = y, Z = z }, gap, { X = -dy / len, Y = dx / len, Z = 0 }
+            end
+        end
+        return best, bestRight
+    end
+    local spline = object(pc, "SplineComponent")
+    defs(pc, spline, {
+        FindLocationClosestToWorldLocation = function(_, at) return (nearest(at)) end,
+        FindRightVectorClosestToWorldLocation = function(_, at) return (select(2, nearest(at))) end,
+        GetNumberOfSplinePoints = function() return #pts end,
+        GetLocationAtSplinePoint = function(_, i) return { X = pts[i + 1][1], Y = pts[i + 1][2], Z = z } end,
+        IsClosedLoop = function() return true end,
+    })
+    local wall = object(pc, "BP_FogDoor_C", { Spline = spline, closed = false })
+    local mesh = object(pc, "SplineMeshComponent")
+    defs(pc, mesh, { GetCollisionEnabled = function() return rawget(wall, "__fields").closed and 3 or 0 end })
+    defs(pc, wall, { K2_GetActorLocation = function() return { X = pts[1][1], Y = pts[1][2], Z = z } end,
+        K2_GetComponentsByClass = function() return { { get = function() return mesh end } } end,
+        ["Close By Mob Script"] = function(self) put(self, "closed", true) end,
+        OpenByMobScript = function(self) put(self, "closed", false) end })
+    pc.fogWalls = pc.fogWalls or {}
+    rawset(wall, "__name", "BP_FogDoor_C_" .. (#pc.fogWalls + 1))
     pc.fogWalls[#pc.fogWalls + 1] = wall
     return wall
 end
