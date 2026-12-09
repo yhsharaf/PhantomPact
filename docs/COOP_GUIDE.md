@@ -166,13 +166,19 @@ sent as `D`, host `K` killed the client copy).
 - A search of every object (`FindAllOf`) takes 1 to 3 ms on the bench and several times that on a slower PC. The
   looks that come round every second or so (pickups, chests, stones, the pickup card, chains, switches, world
   layers) ask `game.maySearch()` first and call `game.searched()` after the look, so no frame has two of them
-  (445). A new look of that kind does the same. In the chests part of pbz.lua `searched` is a table (the piles
-  searched): call `game.searched()` there. A search made once, as a partner's word comes or a fight begins,
-  marks its frame too (446).
+  (445). A new look of that kind does the same. From the chests part of pbz.lua to its end `searched` is a table
+  (the piles searched): call `game.searched()` there. (447 called the bare name in the scenes part, far below
+  the chests: the lint passes it, only a run says so.) A search made once, as a partner's word comes or a fight
+  begins, marks its frame too (446), and so does the scene's own look for its player (447).
 - A guard that says "this isn't waiting on anything" has to ask for each kind of waiting by name (playing, paused,
   a session of either kind): "nothing is playing" alone took a paused scene for a dead one (446). And a list read
   by walking something is known only once the walk has ended: begun before it, a failed walk reads as an empty
   list.
+- A fix's own guards get a read of their own (447). Each guard added to a rescue is a rule that can keep the
+  rescue from the very case it was made for: ask what state that case is really in (what the mod's own call
+  leaves behind: stopped, not paused). Say what a word stands for where it's used: "no scene by name" was read
+  as "the camera is on the player" and means less. And a fact taken from where something stands (the boss's
+  side of a wall) is as good as the moment it's taken: keep the first, or ask again each time, on purpose.
 
 ## PvP (`pvp.lua`, `PvP = On`)
 

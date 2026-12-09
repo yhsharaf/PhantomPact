@@ -8261,7 +8261,11 @@ return function(api)
         if current == nil then
             return nil
         end
-        for _, a in ipairs(FindAllOf("LevelSequenceActor") or {}) do
+        local actors = FindAllOf("LevelSequenceActor") or {}
+        -- (A search of every object: this frame is taken, as a regular look's is. 445, 447. By the game's own word
+        -- for it: the name alone is the piles a player searched, from watchChests on.)
+        game.searched()
+        for _, a in ipairs(actors) do
             local p = valid(a) and a.SequencePlayer
             if p and playing(p) and sceneOf(p) == current then
                 sceneActor = a
@@ -8278,6 +8282,12 @@ return function(api)
         if not game.sequenceOn() then
             return false
         end
+        return not game.cameraOnPlayer()
+    end
+
+    -- The camera on this world's player: their own figure's view. Asked by the held scene's watch as well (story.lua,
+    -- 447): its "no scene by name" is also what a scene with a camera of its own reads as, once its player isn't found.
+    function game.cameraOnPlayer()
         local onPlayer = false
         pcall(function()
             local pc, pawn = api.getPlayer1()
@@ -8289,7 +8299,7 @@ return function(api)
                     or (valid(spectateCam) and vt:GetAddress() == spectateCam:GetAddress()))
             end
         end)
-        return not onPlayer
+        return onPlayer
     end
 
     function game.sequenceOn()
@@ -8560,20 +8570,26 @@ return function(api)
             if proxy or scenePlayer() ~= nil then
                 return false
             end
+            -- (The scene's own player is told by its sequence's name. With none named there's no telling one, and
+            -- nothing of a scene's to wait: the level's own sequence actors stand paused at their ends, a door's or
+            -- a bridge's, and by any one of those such a hold was never ended. 447, the second read.)
+            local current = nil
+            pcall(function()
+                local s = seqManager:GetCurrentSequence()
+                if valid(s) then
+                    current = s:GetFName():ToString()
+                end
+            end)
+            if current == nil then
+                return true, nil
+            end
             local now = os.clock()
             if now - (game.heldLookAt or -1e9) >= 1.0 and game.maySearch() then
                 game.heldLookAt, game.heldWaits = now, false
-                local current = nil
-                pcall(function()
-                    local s = seqManager:GetCurrentSequence()
-                    if valid(s) then
-                        current = s:GetFName():ToString()
-                    end
-                end)
                 for _, a in ipairs(FindAllOf("LevelSequenceActor") or {}) do
                     local ok, waits = pcall(function()
                         local p = valid(a) and a.SequencePlayer
-                        return valid(p) and p:IsPaused() == true and (current == nil or sceneOf(p) == current)
+                        return valid(p) and p:IsPaused() == true and sceneOf(p) == current
                     end)
                     if ok and waits == true then
                         game.heldWaits = true
@@ -8585,7 +8601,7 @@ return function(api)
             if now - (game.heldLookAt or -1e9) > 3.0 then
                 return false
             end
-            return not game.heldWaits, nil
+            return not game.heldWaits, current
         end
         local stopped = false
         pcall(function() stopped = session:IsPlaying() ~= true and session:IsPaused() ~= true end)

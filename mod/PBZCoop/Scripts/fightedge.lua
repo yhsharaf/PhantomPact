@@ -25,7 +25,8 @@
 --    player's leaving, and a partner's figure in it is no player of its (so in issue 24 the host is told). It tells the
 --    others (FOUT), who are told of their partner while that fight is shown to them: their own walls say nothing of
 --    it (a guest's are this mod's, shut for the host's fight). Only within GATE_CM of the wall, a ring's too. And
---    TIPS_MOST times a fight at most, TIP_S apart.
+--    TIPS_MOST times a fight at most, TIP_S apart. A wall's side is the one first noted for that boss: a fight begun
+--    again after a reset can find its boss past the edge (447).
 -- (ours) No boss is kept from one look to the next (its name is, and the actor asked for again), and a wall kept is
 -- asked first whether it is that wall still.
 -- fightedge.on = false turns both off.
@@ -55,6 +56,7 @@ return function(api)
     local lookAt = 0
     local tipAt = -1e9          -- when this player was last told they're past an edge
     local noDoorsSaid = {}
+    local sides = {}            -- boss and wall, by their names -> the arena's side of that wall, as first noted (447)
 
     local function active()
         return fe.on and net.enabled and coop.linked() and not net.pvp and not net.arena
@@ -412,6 +414,19 @@ return function(api)
                 pcall(function() at = a:K2_GetActorLocation() end)
                 f = { name = name, doors = at and fe.doorsOf(at) or {}, tips = 0, startedAt = now }
                 fights[name] = f
+                -- (A fight begun again keeps each wall's side as first noted. After the game's own reset the boss can
+                -- stand past its arena's edge as its bar comes back, and the side it stands on then isn't the arena's:
+                -- a ring never warned in the fight after a reset, the one the warning is for, and a gate warned those
+                -- inside. 447, the second read of 1.7.9. Words and a yes or no are kept, no wall: for this run of the
+                -- game.)
+                for _, d in ipairs(f.doors) do
+                    local key = name .. " " .. d.name
+                    if sides[key] == nil then
+                        sides[key] = d.arenaSide
+                    else
+                        d.arenaSide = sides[key]
+                    end
+                end
                 -- (Its bar back within FLICKER_S: the same fight, a phase's, unless the game said its boss went off combat.
                 -- Later, the end still waits for its heal.)
                 local e = ended[name]

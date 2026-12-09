@@ -11809,8 +11809,8 @@ local function aSceneWithAQte()
     hold(v, vg)
     Fake.put(vg.scene, "ActiveSessionPlayer", nil)
     v:run(21)
-    check(finished(vg) == 1 and count(vg.logs, "In a scene %(its name isn't known%) for 20 s with nothing of it playing") == 1,
-        "held with no player of the scene's at all: ended the same way, its name not known")
+    check(finished(vg) == 1 and count(vg.logs, "In a scene %(" .. NAME_PATTERN .. "%) for 20 s with nothing of it playing") == 1,
+        "held with no player of the scene's at all: ended the same way, said by the name its manager gives (447)")
     allErrors(v)
 end
 
@@ -16217,6 +16217,215 @@ local function whatTheReadThroughFound()
     check(sw.unmarked == 0, "a partner's word of a lever, a search in the frame it comes: that frame is taken (" .. sw.n
         .. " searches, " .. sw.unmarked .. " left free)")
     allErrors(q)
+end
+
+local function whatTheSecondReadFound()
+    part("what the second read of 1.7.9 found")
+    local NAME, NAME_PATTERN = "Seq046-2-QTE-Goal-Seq047", "Seq046%-2%-QTE%-Goal%-Seq047"
+    local OUT = "Status: you're past the arena's edge and its walls are down"
+    local function named(n)
+        return { GetFName = function() return { ToString = function() return n end } end, IsValid = function() return true end }
+    end
+    -- (whatTheReadThroughFound's dead end: the game says a scene is on, its manager has no session player left, and
+    -- the camera is on the player.)
+    local function hold(session, pc)
+        Session.scene(pc, true, NAME)
+        Fake.put(pc.scene, "ActiveSessionPlayer", pc.scene)
+        session:run(1)
+        Session.scene(pc, false)
+        Fake.put(pc.scene, "sequence", named(NAME))
+        Fake.put(pc.scene, "ActiveSessionPlayer", nil)
+        Fake.put(pc.scene, "held", true)
+    end
+    local function finished(pc)
+        return field(pc.scene, "finished") or 0
+    end
+    local HELD = "In a scene %(" .. NAME_PATTERN .. "%) for 20 s with nothing of it playing"
+
+    -- A scene with a camera of its own, whose player the mod can't find: "no scene by name" from 8 s into it. It plays.
+    local a, _, ag = pair()
+    a:run(2)
+    hold(a, ag)
+    Fake.put(ag.controller, "viewTarget", ag.sceneCamera)
+    a:run(60)
+    check(finished(ag) == 0 and field(ag.scene, "held") == true,
+        "a scene with a camera of its own and no player of it found, a minute long: it plays, no hold, left alone")
+    Fake.put(ag.controller, "viewTarget", nil)
+    a:run(19)
+    check(finished(ag) == 0, "the camera back on the player and nothing playing: held from then, 19 s of it")
+    a:run(3)
+    check(finished(ag) == 1 and count(ag.logs, HELD) == 1, "ended at 20 s, and said by the name its manager gives")
+    allErrors(a)
+
+    -- A hold whose manager names no sequence: no player can be told to be the scene's, and none waits for it.
+    local b, _, bg = pair()
+    b:run(2)
+    hold(b, bg)
+    Fake.put(bg.scene, "sequence", nil)
+    local _, door = Fake.sequenceActor(bg, named("Seq_Door"))
+    Fake.put(door, "paused", true)
+    local looks, find = 0, bg.env.FindAllOf
+    bg.env.FindAllOf = function(class)
+        if class == "LevelSequenceActor" then
+            looks = looks + 1
+        end
+        return find(class)
+    end
+    b:run(19)
+    check(finished(bg) == 0, "(a hold whose manager names no sequence, a door's sequence standing paused in the level: 19 s)")
+    b:run(3)
+    check(finished(bg) == 1 and count(bg.logs, "In a scene %(its name isn't known%) for 20 s with nothing of it playing") == 1,
+        "a paused player somewhere in the level is no wait of a scene with no name: ended at 20 s")
+    check(looks == 0, "and with no name to tell a player by, none is searched for (" .. looks .. " searches)")
+    allErrors(b)
+
+    -- The scene's own look and the look for the paused ones are each a search of every object: one a frame.
+    local c, _, cg = pair()
+    c:run(2)
+    hold(c, cg)
+    local inFrame, most, total, cfind = 0, 0, 0, cg.env.FindAllOf
+    cg.env.FindAllOf = function(class)
+        if class == "LevelSequenceActor" then
+            inFrame, total = inFrame + 1, total + 1
+        end
+        return cfind(class)
+    end
+    c:run(15, function()
+        most, inFrame = math.max(most, inFrame), 0
+    end)
+    check(total >= 10 and most == 1, "in a hold, the scene's own look and the look for the paused ones never share a frame ("
+        .. total .. " searches in 15 s, " .. most .. " in one frame at most)")
+    allErrors(c)
+
+    -- A host's skip of a scene whose player isn't found here: that scene is out of the mod's sight 8 s into it,
+    -- before the 10 s of trying are over.
+    local k, kh, kg = pair()
+    local GONE = ": not taken here before this world's scene was over, or out of the mod's sight%."
+    k:run(2)
+    Session.scene(kh, true, "Seq305")
+    Session.scene(kg, true, "Seq305")
+    Fake.put(kg.scene, "ActiveSessionPlayer", nil)
+    k:run(3)
+    Session.scene(kh, false)
+    k:run(4)
+    check(count(kh.sent, "^E SCENE skip Seq305$") == 1 and (field(kg.scene, "skipped") or 0) == 0
+        and count(kg.logs, "The host skipped Seq305" .. GONE) == 0,
+        "(the host skips a scene whose player isn't found in the guest's world: not taken, nothing said while it's tried)")
+    k:run(4)
+    check(count(kg.logs, "The host skipped Seq305" .. GONE) == 1 and count(kg.logs, "couldn't be sent to its end in 10 s") == 0,
+        "8 s into it that scene is out of the mod's sight: said then, the 10 s never coming")
+    k:run(20)
+    check(count(kg.logs, "The host skipped Seq305" .. GONE) == 1, "once")
+    Session.scene(kg, false)
+    Fake.put(kg.scene, "ActiveSessionPlayer", kg.scene)
+    k:run(2)
+    -- (A skip taken at a later look, the scene's player found a moment after it began, is no such try.)
+    Session.scene(kh, true, "Seq308")
+    k:run(1)
+    Session.scene(kg, true, "Seq308")
+    Fake.put(kg.scene, "playerSequence", named("Seq299"))
+    k:run(0.5)
+    Session.scene(kh, false)
+    k:run(1)
+    Fake.put(kg.scene, "playerSequence", nil)
+    k:run(1)
+    check(count(kg.logs, "The host skipped Seq308: skipped here too%.") == 1 and field(kg.scene, "playing") == false,
+        "(a skip not taken at the first look, the player another sequence's, and taken at a later one)")
+    Session.scene(kg, false)
+    k:run(3)
+    check(count(kg.logs, "The host skipped Seq308" .. GONE) == 0, "a skip that took at a later look isn't said as not taken")
+    allErrors(k)
+
+    -- A try left standing over another scene doesn't speak for the first one's next playing.
+    local m, mh, mg = pair()
+    m:run(2)
+    Session.scene(mh, true, "Seq306")
+    m:run(1)
+    Session.scene(mg, true, "Seq306")
+    Fake.put(mg.scene, "playerSequence", named("Seq299"))
+    m:run(0.5)
+    Session.scene(mh, false)
+    m:run(3)                                    -- (tried for 3 s)
+    Session.scene(mg, true, "Seq307")           -- (then the next scene, with no look between the two)
+    m:run(12)
+    Session.scene(mg, true, "Seq306")           -- (and the first one again)
+    m:run(3)
+    check(count(mh.sent, "^E SCENE skip Seq306$") == 1
+        and count(mg.logs, "The host skipped Seq306, and this world's scene couldn't be sent") == 0,
+        "a skip tried on a scene that gave way to another: nothing said of 10 s of trying when the first plays again")
+    check(count(mg.logs, "The host skipped Seq306" .. GONE) == 1, "said once, as it gave way: not taken before that scene was over")
+    Session.scene(mg, false)
+    allErrors(m)
+
+    -- A fight begun again with its boss past the arena's edge: its walls keep the side first noted.
+    local function ai(boss, state)
+        field(field(boss, "Controller"), "SGameAIComponent").CurrentStateTag = state
+            and { TagName = { ToString = function() return state end } } or nil
+    end
+    local function fe(pc)
+        return pc.env.PBZ.fightedge
+    end
+    -- A fight in a wall (a ring 20 m by 20 m round the boss; a gate at x = 2000 with the arena beyond it; or two gates,
+    -- at x = 2000 and x = 4000, the arena between them), shut and then down; its bar gone; its boss 5 m past the wall
+    -- at x = 2000; the bar back, the wall shut again and down again.
+    local function again(kind)
+        local s, h, g = pair()
+        local pts = { { 2000, 2000 }, { 4000, 2000 }, { 4000, 4000 }, { 2000, 4000 } }
+        local hw
+        if kind == "ring" then
+            hw = Fake.fogRing(h, pts, 100)
+            Fake.fogRing(g, pts, 100)
+        else
+            hw = Fake.fogWall(h, 2000, 0, 2000, 6000, 100)
+            Fake.fogWall(g, 2000, 0, 2000, 6000, 100)
+            if kind == "two" then
+                Fake.fogWall(h, 4000, 0, 4000, 6000, 100)
+                Fake.fogWall(g, 4000, 0, 4000, 6000, 100)
+            end
+        end
+        Session.moveTo(h, 2800, 3000)
+        Session.moveTo(g, 2700, 2800)
+        s:run(1)
+        local boss = Session.enemyOn(h, "boss")
+        ai(boss, "AI.State.Combat")
+        h.hudLayout:RegisterBossHPBar(boss)
+        hw["Close By Mob Script"](hw)
+        s:run(3)
+        hw:OpenByMobScript()
+        s:run(3)
+        local before = fe(h).warned
+        h.hudLayout:UnRegisterBossHPBar(boss)
+        s:run(4)
+        Fake.put(boss, "loc", { X = 1500, Y = 3000, Z = 100 })
+        h.hudLayout:RegisterBossHPBar(boss)
+        hw["Close By Mob Script"](hw)
+        s:run(3)
+        hw:OpenByMobScript()
+        s:run(4)
+        return s, h, before
+    end
+    local r, rh, rbefore = again("ring")
+    check(rbefore == 0 and fe(rh).warned == 0,
+        "(a ring's fight begun again, its boss past the wall as the bar came back, the host inside: nothing said)")
+    Session.moveTo(rh, 1700, 3000)
+    r:run(4)
+    check(count(rh.logs, OUT) == 1, "the host past that ring's wall in the fight begun again: told, the wall's side kept as first noted")
+    allErrors(r)
+    local t, th, tbefore = again("gate")
+    check(tbefore == 0 and fe(th).warned == 0 and count(th.logs, OUT) == 0,
+        "a gate's fight begun again with its boss past the gate: the host, inside the arena, isn't told they're past its edge")
+    Session.moveTo(th, 1700, 3000)
+    t:run(4)
+    check(count(th.logs, OUT) == 1, "past the gate: told")
+    allErrors(t)
+    -- (Each wall has its own side: the arena lies to the one hand of the gate at x = 2000 and to the other of the one at 4000.)
+    local w, wh, wbefore = again("two")
+    check(wbefore == 0 and fe(wh).warned == 0,
+        "an arena between two gates, each with a side of its own: nothing said in the first fight, nor in the one begun again")
+    Session.moveTo(wh, 4300, 3000)
+    w:run(4)
+    check(count(wh.logs, OUT) == 1, "past the far gate: told")
+    allErrors(w)
 end
 
 local function lateJoiner()
@@ -21447,6 +21656,7 @@ return function(print_, scripts)
     aPlaceTheStoryChanges()
     oneSearchAFrame()
     whatTheReadThroughFound()
+    whatTheSecondReadFound()
     travel()
     hatred()
     focus()

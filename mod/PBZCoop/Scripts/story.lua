@@ -1049,6 +1049,13 @@ return function(api)
         if not name and net and net.enabled and not net.pvp and not net.arena and game.sceneHeld then
             held, sequence = game.sceneHeld()
         end
+        -- (With the camera on the player, as said above, and asked for itself: "no scene by name" is also what a
+        -- scene reads as from 8 s into it when its player isn't found, pbz.lua's sequenceOn. One with a camera of its
+        -- own plays, by a player the mod can't see: it was taken for held, and ended in its middle. 447, the second
+        -- read of 1.7.9.)
+        if held and game.cameraOnPlayer and not game.cameraOnPlayer() then
+            held = false
+        end
         local pc, pawn = api.getPlayer1()
         if not held or not (valid(pc) and valid(pawn)) or game.isDead(pawn) then
             tog.held = nil
@@ -1615,8 +1622,18 @@ return function(api)
             theirs, theirsAt = name, now
         end
         tog.watchHeld(now, name)
+        -- (A skip tried and not taken, 446, whose scene isn't this world's any more: over by itself, or out of the
+        -- mod's sight, as one with no player found is from 8 s into it. Said then, 447: such a scene never came to
+        -- LATE_S, below, and a try left standing over another scene spoke for the first one's next playing.)
+        if tog.skipTried and tog.skipTried ~= name then
+            if tog.skipTried ~= ended then
+                log("The host skipped " .. tog.skipTried
+                    .. ": not taken here before this world's scene was over, or out of the mod's sight.")
+            end
+            tog.skipTried = nil
+        end
         if not name then
-            ended, tog.skipTried = nil, nil
+            ended = nil
             return
         end
         local t = coop.net.target
@@ -1636,7 +1653,8 @@ return function(api)
                 tog.skipTried = name            -- (not taken at this look: tried again till LATE_S is over, and said then)
             end
         elseif tog.skipTried == name and name ~= ended and hostSkipped[name] and now - hostSkipped[name] > LATE_S then
-            -- (446: a skip that never took was silent. This world's scene has no player found, or another sequence's.)
+            -- (446: a skip that never took was silent. This world's scene has another sequence's player, or one in
+            -- a session the mod can't ask. One with no player found at all is out of sight before LATE_S: above.)
             tog.skipTried = nil
             log(string.format("The host skipped %s, and this world's scene couldn't be sent to its end in %d s: yours plays on.",
                 name, LATE_S))
