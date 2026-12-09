@@ -52,6 +52,9 @@
 --       SETUP <version> <PBZ.exe bytes> <UE4SS a.b.c>   what the sender runs: Phantom Pact, the game's build by its
 --                            program's size (0 unread) and the loader (0.0.0 unsaid): written to the log there, and
 --                            two updates of the game in one session are told once
+--     since 1.7.9 (net.tellBack). The same:
+--       BACK <enemy>         guest -> host: the sender's save had the boss of the host's fight beaten, and its game
+--                            brought it back for that fight (said on the screen there, and on the host on this word)
 --
 -- Roles: the host's world is the truth for enemies (positions, health, deaths); the client mirrors it and
 -- reports its own hits. Each side shows the other's player as a "ghost" Hun steered by movement input.
@@ -2779,6 +2782,9 @@ return function(api)
                                 net.spawnedFor[name] = { addr = spawned.addr, fname = spawned.fname, class = spawned.class }
                             end
                         end
+                        if turned then
+                            net.tellBack(name)
+                        end
                         log("The host's fight with " .. name .. " came here late: its boss spawned here now.")
                     end
                 end
@@ -2854,6 +2860,31 @@ return function(api)
             game.putBack(net.broughtBack)       -- (those not loaded now stay owed: game.owed, tried again later)
         end
         net.broughtBack, net.bringing = {}, {}
+        net.toldBack = {}       -- (the host's, of what its guests brought back: handlers.BACK)
+    end
+
+    -- Client: a boss this save has beaten, back for the host's fight, is said on the screen. The host's world decides
+    -- which boss stands in a place, and a player who had beaten this one met it again with no word why: issue 23, the
+    -- second Dragon Pillar, two saves played together that differed by one boss; the host's still had the
+    -- Gold-Masked One's first form to beat, and "my game started a fight with the first form" read as the mod's slip.
+    -- Said as the record is turned, so once till it is put back (a load, sync's end, the host's kill). A little after
+    -- the word of the fight itself: the bar holds one line, and "press E at the black wall" comes first. Only while
+    -- that fight is still on. Not one the host's kill put down here since the game started (net.killedAt), up again
+    -- on the host: a boss of phases whose record the game wrote itself at its fall (Xiaoxue), no boss of the past.
+    -- The host is told too (BACK), at once: its bar has no other line then, and it is the host who meets a boss
+    -- their partner calls beaten. Whether the fight is the host's own is the host's to say.
+    net.TELL_BACK_S = 5.0
+    net.toldBack = {}           -- host: boss id -> true, said here (handlers.BACK): once a boss till putBackAll
+    function net.tellBack(name)
+        if net.killedAt and net.killedAt[name] then
+            return
+        end
+        sendEvent("BACK", name)
+        game.after(net.TELL_BACK_S, function()
+            if net.partnerBosses[name] then
+                api.status.notify("back", "you've beaten this boss, the host's game hasn't: it's back here for their fight.")
+            end
+        end)
     end
 
     -- Records still owed (their spawner wasn't loaded when they were to be put back) are tried again every few seconds, sync
@@ -5195,6 +5226,7 @@ return function(api)
             -- (Written alive in this save for the host's fight: dead again when the session ends, unless the host's kill
             -- makes it beaten for real. It stayed alive here for good when the host lost, rested or left.)
             net.broughtBack[name] = true
+            net.tellBack(name)
         end
         if not at and sameMap(p.target) then
             at = p.target
@@ -5776,6 +5808,21 @@ return function(api)
         log("The host has beaten " .. name .. ": beaten here too.")
         net.hostBosses[name] = true        -- (so that the kill below ends the fight here: bar down, walls open)
         handlers.K(name, nil, true)
+    end
+
+    -- Host: a guest's game brought this boss back for this game's fight (net.tellBack there): that guest's save had it
+    -- beaten, this one hasn't. Said here too, once a boss: issue 23 is the host's own words, "my game started a fight
+    -- with the first form". Only of a fight this game told as its own, and not one filed as a guest's now (the
+    -- guest sends the word for any boss the host's world has alive, a fight of another guest's that the host only
+    -- shows too).
+    handlers.BACK = function(name, from)
+        if not isHost() or net.toldBack[name] or net.partnerBosses[name]
+            or not (net.bossesTold and net.bossesTold[name]) then
+            return          -- (a name this game told a fight with is a name of its own: no other is taken, nor none)
+        end
+        net.toldBack[name] = true
+        log("A partner's save has " .. name .. " beaten and this one hasn't: it's back in their game for this fight.")
+        api.status.notify("back", "your partner has already beaten this boss: it's back in their game for your fight.")
     end
 
     handlers.B = function(name, from)
