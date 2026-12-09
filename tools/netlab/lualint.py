@@ -19,7 +19,7 @@ Key LoadAsset LoopAsync LoopInGameThreadWithDelay ModifierKey NotifyOnNewObject 
 RegisterConsoleCommandGlobalHandler RegisterConsoleCommandHandler RegisterCustomEvent RegisterCustomProperty RegisterHook
 RegisterInitGameStatePostHook RegisterInitGameStatePreHook RegisterKeyBind RegisterLoadMapPostHook RegisterLoadMapPreHook
 RegisterProcessConsoleExecPostHook RegisterProcessConsoleExecPreHook StaticConstructObject StaticFindObject UEHelpers UnregisterHook
-print_r CreateInvalidObject DumpAllObjects DumpAllActors GenerateSDK PBZ UE4SS""".split())
+print_r CreateInvalidObject DumpAllObjects DumpAllActors GenerateSDK PBZ UE4SS EngineTickAvailable""".split())
 TOKEN = re.compile(r"""
     (?P<comment>--\[(?P<lvl>=*)\[.*?\](?P=lvl)\]|--[^\n]*)
   | (?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\[(?P<slvl>=*)\[.*?\](?P=slvl)\])

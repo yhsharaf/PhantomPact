@@ -21924,9 +21924,16 @@ local function partnersSetup()
     local h, g = a.pcs[1], a.pcs[2]
     local version = tostring(a.relay.version)       -- (these scripts' own)
     local V = version:gsub("%p", "%%%0")
-    check(count(h.logs, "Game build: Steam build 26936481 %(tested%)%.$") == 1 and count(h.logs, "UE4SS 3%.0%.1%.$") == 1
-        and tips(h, "this game update isn't tested") == 0,
+    check(count(h.logs, "Game build: Steam build 26936481 %(known: checked against the game's program, not yet played on the test bench%)%.$") == 1
+        and count(h.logs, "UE4SS 3%.0%.1%.$") == 1 and tips(h, "this game update isn't tested") == 0,
         "a PC reads its game's update from its program's size: one this version knows is named, with no warning")
+    check(count(h.logs, "%(tested%)") == 0,
+        "the update of 28 November was read, not played on the bench: the log doesn't call it tested (453)")
+    local ON_FOUR = "UE4SS 4%.0%.0%. Phantom Pact is tested on the UE4SS build the install guide names %(3%.0%.1%), not on this one%."
+    check(count(g.logs, ON_FOUR .. "$") == 1 and count(h.logs, "not on this one") == 0,
+        "a PC on UE4SS 4 has it in its log that the mod is tested on another UE4SS; one on 3.0.1 has its version alone")
+    check(count(h.logs, "didn't find the game's frame tick") == 0 and count(g.logs, "didn't find the game's frame tick") == 0,
+        "a UE4SS that doesn't say whether it found the engine's frame tick: nothing is said of it")
     check(count(h.sent, "^E SETUP " .. V .. " 485600760 3%.0%.1$") >= 1 and count(g.sent, "^E SETUP " .. V .. " 485600760 4%.0%.0$") >= 1,
         "as it links, each PC says what it runs: Phantom Pact's version, its game program's size, its UE4SS")
     check(count(h.logs, "Setup of your partner: Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 4%.0%.0%.$") == 1
@@ -21963,7 +21970,33 @@ local function partnersSetup()
     b:run(40)
     check(h.env.PBZ.mods.setups[0] == version .. " 498913272 3.0.1" and count(h.logs, "Setup of your partner") == 1
         and tips(h, TIP) == 1 and tips(g, TIP) == 1, "the link back: heard again, and neither logged nor told a second time")
+    check(count(g.logs, "Game build: Steam build 26367565 %(tested%)%.$") == 1 and count(g.logs, "not yet played") == 0
+        and count(h.logs, "Game build: Steam build 26936481 %(known: ") == 1,
+        "an update that was played on the bench is called tested, the one that was only read isn't (453)")
     allErrors(b)
+
+    -- Where a UE4SS runs the mod's timers (453): it says whether it found the engine's frame tick in the game's
+    -- program (EngineTickAvailable). Found: nothing is said. Not found: one warning in the version's line, on any UE4SS.
+    do
+        local FELL = " WARNING: this UE4SS didn't find the game's frame tick: the mod's timers run inside the game's other "
+            .. "calls, a way that was never tested%. If the game freezes, say so with this log%.$"
+        local t = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil,
+            running({ NEW, NEW }, { { 3, 0, 1 }, { 4, 0, 0 } }, function(pc, i) pc.env.EngineTickAvailable = (i == 1) end))
+        t:run(5)
+        check(count(t.pcs[1].logs, "UE4SS 3%.0%.1%.$") == 1 and count(t.pcs[1].logs, "frame tick") == 0,
+            "a UE4SS that found the engine's frame tick: its version alone, as before")
+        check(count(t.pcs[2].logs, ON_FOUR .. FELL) == 1 and count(t.pcs[2].logs, "frame tick") == 1,
+            "UE4SS 4 that didn't find it: the log warns once, in the version's line, that the timers run another way")
+        allErrors(t)
+        local u = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil,
+            running({ NEW, NEW }, { { 3, 0, 1 }, { 3, 0, 1 } }, function(pc, i) if i == 1 then pc.env.EngineTickAvailable = false end end))
+        u:run(5)
+        check(count(u.pcs[1].logs, "UE4SS 3%.0%.1%." .. FELL) == 1 and count(u.pcs[1].logs, "not on this one") == 0
+            and count(u.pcs[2].logs, "UE4SS 3%.0%.1%.$") - count(u.pcs[2].logs, "with UE4SS 3%.0%.1%.$") == 1    -- (its own line; the other is its partner's setup)
+            and count(u.pcs[2].logs, "frame tick") == 0,
+            "the UE4SS of the install guide that didn't find it warns the same, with nothing said of another UE4SS")
+        allErrors(u)
+    end
 
     -- A partner in a loading screen: silent to this PC for seconds, while its own game, standing still, never saw the
     -- link go and says nothing again. What it said before the load is still in this PC's next mark. (The read of 448:

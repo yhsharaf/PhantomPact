@@ -11,13 +11,17 @@ return function(api)
 
     local placeholder = "PUT-THE-HOSTS-TAILSCALE-IP-HERE"
 
-    -- Game builds this version was tested on, by PBZ.exe size (instant to read; hashing a 500 MB exe isn't).
+    -- Game builds this version knows, by PBZ.exe size (instant to read; hashing a 500 MB exe isn't).
     -- Another build still runs, with a warning: function and field names may have changed. (From appdoze's PR #2.)
     local KNOWN_BUILDS = {
         [511072344] = "Steam build 26266538",
         [498913272] = "Steam build 26367565",     -- the 2026-11-04 update
         [485600760] = "Steam build 26936481",     -- the 2026-11-28 update
     }
+    -- A build known by reading alone, till it has been played on the test bench: every name of the game's this version
+    -- uses, the game's enums and its functions' parameters were looked up in that build's program (BUGHUNT 449), and
+    -- players have played 1.7.8 on it. The log says which of the two a build is: "tested" is said of a played one only.
+    local READ_NOT_PLAYED = { [485600760] = true }
     pcall(function()
         local f = io.open(modRoot() .. "../../../PBZ.exe", "rb")
         if not f then
@@ -27,7 +31,8 @@ return function(api)
         f:close()
         api.gameBuildSize = size        -- (said to a partner beside this PC's mods: mods.lua's SETUP, 448)
         if KNOWN_BUILDS[size] then
-            log("Game build: " .. KNOWN_BUILDS[size] .. " (tested).")
+            log("Game build: " .. KNOWN_BUILDS[size] .. (READ_NOT_PLAYED[size]
+                and " (known: checked against the game's program, not yet played on the test bench)." or " (tested)."))
         else
             api.gameBuildWarning = "this game update isn't tested with this Phantom Pact version; some co-op "
                 .. "features may fail."
@@ -36,11 +41,24 @@ return function(api)
         end
     end)
     -- The loader's own version, for a report's log: UE4SS 4 is not the 3.0.1 build the install guide names, and
-    -- differs where pbz.lua's loaderVersion says.
+    -- differs where pbz.lua's loaderVersion says. From 4 on the line says that this isn't the UE4SS the mod is tested
+    -- on. And on any UE4SS it says when that UE4SS didn't find the engine's frame tick in the game's program (its own
+    -- word for it, EngineTickAvailable; the 3.0.1 build has the word too): the mod's timers then run inside the game's
+    -- other calls, which nobody has played. (453: UE4SS 4.0.0 has a freeze of its own, its issue 1504: an asset loaded
+    -- while a Blueprint hook's callback runs. On the frame tick none of this mod's loads is made there; inside other
+    -- calls one could be.)
     pcall(function()
         local major, minor, patch = api.game.loaderVersion()
         if major > 0 then
-            log(string.format("UE4SS %d.%d.%d.", major, minor, patch))
+            local line = string.format("UE4SS %d.%d.%d.", major, minor, patch)
+            if major >= 4 then
+                line = line .. " Phantom Pact is tested on the UE4SS build the install guide names (3.0.1), not on this one."
+            end
+            if EngineTickAvailable == false then
+                line = line .. " WARNING: this UE4SS didn't find the game's frame tick: the mod's timers run inside the "
+                    .. "game's other calls, a way that was never tested. If the game freezes, say so with this log."
+            end
+            log(line)
         end
     end)
     -- A game build's name for a line, this PC's or a partner's (mods.lua): the Steam build where this version knows

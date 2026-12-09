@@ -298,8 +298,11 @@ Phantom Pact changes no game files: it's a UE4SS Lua mod with a small DLL of its
   its own, replaces them. After installing or updating one of those, extract Phantom Pact again. Install one UE4SS
   package only: the other one on Nexus, "OFFICIAL UE4SS for PBZ" (UE4SS 4.0.0), is another build of the same loader,
   not an add-on. Phantom Pact 1.7.9 fixes a crash of its partner sounds on UE4SS 4, but that package is the less tested
-  of the two here, and its page names the game before the November 28 update as the one it was tested on. The first
-  line of `ue4ss\UE4SS.log` says which one runs ("UE4SS - v3.0.1" is Vercadi's, "v4.0.0" the other).
+  of the two here, and its page names the game before the November 28 update as the one it was tested on. UE4SS
+  4.0.0 also has a freeze of its own, fixed only in UE4SS builds after it: a mod that loads something inside a
+  Blueprint hook stops the game for good (Phantom Pact doesn't; another mod may). The first line of
+  `ue4ss\UE4SS.log` says which one runs ("UE4SS - v3.0.1" is Vercadi's, "v4.0.0" the other), and on UE4SS 4
+  Phantom Pact's own line there says it is tested on the other.
 - **What your partner sees of your mods.** A mod changes files on one PC, so what it changes (an outfit, a weapon's
   look) can show on your partner's screen only if they have the same mod installed too: Phantom Pact never sends a
   mod's files. When you connect, each game tells the other which other mods it has (pak mods, UE4SS mods, and the
