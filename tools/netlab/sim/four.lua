@@ -21495,6 +21495,27 @@ local function otherMods()
         "a partner's list that came alone, right after this PC's sync start (1.7.7's and 1.7.8's way): compared, kept, and the tip told")
     allErrors(o)
 
+    -- A tip waits eight seconds for its turn, and it is of the run of sync it was heard in. The player who has left
+    -- that partner and started sync anew by then isn't told of them in the new run: in the quiet of its start, before
+    -- anything of the old run is let go, the tip was of nobody there.
+    local st = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES)
+    st:run(20)
+    h = st.pcs[1]
+    h.env.PBZ.coop.handlers.MODS("7 1 1 1 p0123456789abcdef", nil)
+    st:run(2)
+    -- (The partner left behind says nothing more: a word of theirs in the new run would be a look at it, and with the
+    -- look the old run's comparison is let go. The tip's turn comes before any such look.)
+    st.pcs[2].cut = true
+    Session.command(h, "netoff")
+    st:run(2)
+    Session.command(h, "neton host")
+    st:run(20)
+    check(count(h.logs, "Mods check with your partner: 0 the same; 0 of this PC's 0 aren't on theirs; 1 of theirs aren't here") == 1
+        and tips(h, ".*mods") == 0,
+        "mods that differ, heard, and sync started anew on this PC before the tip's turn: logged, not told in the new run ("
+        .. tips(h, ".*mods") .. " tips)")
+    allErrors(st)
+
     -- Many mods: forty marks an event. Five of the host's forty-five aren't on the guest's PC.
     local f = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, function(pc, i)
         pc.mods = { paks = {} }
@@ -21527,6 +21548,27 @@ local function otherMods()
     h.env.PBZ.coop.handlers.MODS("7 1 1 1 p0123456789abcdef", 3)
     check(h.env.PBZ.mods.theirs[3] == nil and h.env.PBZ.mods.result[3] == nil and h.env.PBZ.mods.result[0].extra == 5,
         "with two players, marks under another player's number are the one partner's: one list more that minute, not taken")
+    -- (On a guest the number is kept, as coop.lua keeps every other event's: the host's hello, which says whether this
+    -- is a party, can be a lost packet behind. Counted with the host's own all the same: six lists a minute for them
+    -- all, none more for each number made up.)
+    f:run(61)
+    local fg = g.env.PBZ
+    for k = 2, 6 do
+        fg.coop.handlers.MODS((20 + k) .. " 1 1 1 p0123456789abcd0" .. k, k)
+    end
+    fg.coop.handlers.MODS("30 1 1 1 p0123456789abcd12", 2)
+    fg.coop.handlers.MODS("31 1 1 1 p0123456789abcd13", 3)
+    check(fg.mods.theirs[2] ~= nil and fg.mods.theirs[2].all == "p0123456789abcd12" and fg.mods.theirs[3] ~= nil
+        and fg.mods.theirs[3].all == "p0123456789abcd03" and fg.mods.theirs[6] ~= nil and fg.mods.result[2] ~= nil
+        and count(g.logs, "Mods check with player 2 %(green%): ") >= 1,
+        "on a guest, marks under a player's number are kept under it and named by it, and counted with the host's own: "
+        .. "six lists a minute for them all")
+    -- (A host's own relay is its party: with none, the number is made up for sure, and the list is its one guest's,
+    -- with the minute's count to spare.)
+    h.env.PBZ.coop.handlers.MODS("40 1 1 1 p0123456789abcd40", 5)
+    check(h.env.PBZ.mods.theirs[5] == nil and h.env.PBZ.mods.result[5] == nil and h.env.PBZ.mods.theirs[0] ~= nil
+        and h.env.PBZ.mods.theirs[0].all == "p0123456789abcd40",
+        "on a host with two players, marks under a player's number are its one guest's: kept as theirs")
     allErrors(f)
 
     -- More than two players: one line for them all, once each; who has what is in the log, by the player's number.
@@ -21887,6 +21929,21 @@ local function partnersSetup()
     -- A partner that says another update of the game every few seconds: one tip a run of sync, and one mark kept,
     -- not what was told of mods written over.
     x:run(61)
+    -- (On a guest a number before the word is kept, as coop.lua keeps every other event's: the host's hello, which
+    -- says whether this is a party, can be a lost packet behind. It is counted with the host's own all the same: six a
+    -- minute for them all, none more for each number made up.)
+    local xg = x.pcs[2].env.PBZ
+    for k = 1, 5 do
+        xg.coop.handlers.SETUP("0.4." .. k .. " 485600760 3.0.1", nil)
+    end
+    xg.coop.handlers.SETUP("0.5.1 485600760 3.0.1", 3)
+    xg.coop.handlers.SETUP("0.5.2 485600760 3.0.1", 4)
+    xg.coop.handlers.SETUP("0.4.9 485600760 3.0.1", nil)
+    check(xg.mods.setups[0] == "0.4.5 485600760 3.0.1" and xg.mods.setups[3] == "0.5.1 485600760 3.0.1" and xg.mods.setups[4] == nil
+        and count(x.pcs[2].logs, "Setup of player 3 %(gold%): Phantom Pact 0%.5%.1 on ") == 1,
+        "on a guest a setup under a player's number is kept under it and named by it, and counted with the host's own: "
+        .. "six a minute for them all (" .. tostring(xg.mods.setups[0]) .. ", " .. tostring(xg.mods.setups[3]) .. ", "
+        .. tostring(xg.mods.setups[4]) .. ")")
     for k = 1, 5 do
         h.env.PBZ.coop.handlers.SETUP("0.2." .. k .. " " .. (100000000 + k) .. " 3.0.1", nil)
     end
@@ -21910,6 +21967,35 @@ local function partnersSetup()
     x:run(60)
     check(tips(h, TIP) == 3 and select(2, (h.files["mods_told.txt"] or ""):gsub("\n", "\n")) == 2,
         "sync started anew on this PC: an update that differs is told once more, and kept beside the one before")
+    -- The tip waits twenty seconds and more for its turn, and it is of the run of sync it was heard in. The player who
+    -- has left that partner and started sync anew by then (another host joined) isn't told of them in the new run, and
+    -- that run's one tip isn't used up by it.
+    Session.command(h, "netoff")
+    x:run(2)
+    Session.command(h, "neton host")
+    x:run(30)
+    h.env.PBZ.coop.handlers.SETUP("0.3.3 100000013 3.0.1", nil)
+    x:run(5)
+    Session.command(h, "netoff")
+    x:run(2)
+    Session.command(h, "neton host")
+    x:run(40)
+    check(count(h.logs, "Setup of your partner: Phantom Pact 0%.3%.3 on [^\n]*WARNING: that isn't") == 1 and tips(h, TIP) == 3
+        and select(2, (h.files["mods_told.txt"] or ""):gsub("\n", "\n")) == 2,
+        "an update that differs, heard, and sync started anew on this PC before the tip's turn: logged, not told in the new run ("
+        .. tips(h, TIP) .. " tips)")
+    h.env.PBZ.coop.handlers.SETUP("0.3.4 100000014 3.0.1", nil)
+    x:run(60)
+    check(tips(h, TIP) == 4 and select(2, (h.files["mods_told.txt"] or ""):gsub("\n", "\n")) == 3,
+        "and the new run's own tip is still to be had: the next update that differs in it is told (" .. tips(h, TIP) .. " tips)")
+    -- (A host's own relay is its party: with none, a number before a word is made up for sure. The word is its one
+    -- guest's: kept as theirs and named as theirs, with the minute's count to spare.)
+    x:run(61)
+    h.env.PBZ.coop.handlers.SETUP("0.6.1 485600760 3.0.1", 4)
+    check(h.env.PBZ.mods.setups[4] == nil and h.env.PBZ.mods.setups[0] == "0.6.1 485600760 3.0.1"
+        and count(h.logs, "Setup of your partner: Phantom Pact 0%.6%.1 on ") == 1,
+        "on a host with two players a setup under a player's number is its one guest's: kept and named as theirs ("
+        .. tostring(h.env.PBZ.mods.setups[0]) .. ", " .. tostring(h.env.PBZ.mods.setups[4]) .. ")")
     allErrors(x)
 
     -- Mods that differ too (three tips of their own): the tip about the game's updates comes after them, each with the
@@ -21986,10 +22072,25 @@ local function partnersSetup()
     p3.coop.handlers.MODS("9 1 1 1 p0123456789abcdef", 2)
     check(p3.mods.theirs[2] ~= nil and #p3.mods.theirs[2].marks == 1 and (p3.mods.theirs[0] == nil or #p3.mods.theirs[0].marks == 0),
         "and so its mods' marks")
+    -- And ahead of the host's hello itself, which is what tells a guest's relay of the party (it comes with the host's
+    -- first packet and then every two seconds: with that packet lost, the others' words are here first). The relay
+    -- can't say; a guest keeps the word under its number all the same, and names it by it.
+    local slot3 = p.pcs[3].slot
+    local helloWas = p.relay.hello[slot3]
+    p.relay.hello[slot3] = math.huge
     p3.coop.net.party = nil
+    p3.coop.handlers.SETUP("9.9.8 485600760 3.0.1", 2)
+    p3.coop.handlers.MODS("10 1 1 1 p0123456789abcdee", 2)
+    check(helloWas ~= nil and p3.coop.net.party == nil and p3.mods.setups[2] == "9.9.8 485600760 3.0.1" and p3.mods.setups[0] == hostWas
+        and p3.mods.theirs[2] ~= nil and p3.mods.theirs[2].all == "p0123456789abcdee"
+        and count(p.pcs[3].logs, "Setup of player 2 %(green%): Phantom Pact 9%.9%.8 on ") == 1
+        and count(p.pcs[3].logs, "Mods check with player 2 %(green%): ") >= 1,
+        "ahead of the host's hello itself (its first packet lost): the relay can't say it is a party, and a guest's setup and "
+        .. "marks are kept under its number all the same")
     p3.coop.handlers.S("", 4)
     check(p3.mods.setups[4] == nil and p3.mods.setups[0] == hostWas and p3.mods.setups[2] ~= nil,
         "and its sync start: that guest's setup alone goes, the host's stays")
+    p.relay.hello[slot3] = helloWas
     ph.coop.handlers.S("", 3)
     check(ph.mods.setups[3] == nil and ph.mods.setups[2] ~= nil and ph.mods.setups[4] ~= nil,
         "a party's player 3 starts sync anew: what was said from that place goes, the other players' stays")

@@ -464,9 +464,12 @@ return function(api)
         return ok and api.valid(pawn)
     end
 
-    local function tell(who, tries)
+    -- A tip waits for its turn (TELL_AFTER_S, and through a loading screen), and it is of the run of sync it was heard
+    -- in (of: coop.lua's net.runs as it was). With that run over the player has left that partner: told in the next
+    -- run, in the quiet of its start before anything of the old one is let go, it was of nobody there.
+    local function tell(who, of, tries)
         local r = mods.result[who]
-        if not (r and mods.on and net.enabled) then
+        if not (r and mods.on and net.enabled) or of ~= net.runs then
             return
         end
         if #r.missing == 0 and r.extra == 0 and #r.other == 0 then
@@ -482,7 +485,7 @@ return function(api)
             return
         end
         if not inWorld() and (tries or 0) < 40 and api.game and api.game.after then
-            api.game.after(3, function() tell(who, (tries or 0) + 1) end)    -- (a loading screen has no place for a tip)
+            api.game.after(3, function() tell(who, of, (tries or 0) + 1) end)    -- (a loading screen has no place for a tip)
             return
         end
         r.toldAs = mark
@@ -505,6 +508,12 @@ return function(api)
                 api.game.after((i - 1) * TIP_S, function() api.status.notify("mods" .. i, line, true) end)
             end
         end
+    end
+
+    -- A player as a line names them: by their number in a party, and wherever a number came with the word (see whoOf).
+    local function nameOf(who)
+        local p = coop.players and coop.players[(who == 0 and net.party) and 1 or who]
+        return p and p.name or "your partner"
     end
 
     -- A partner's marks (their.marks) against this PC's own.
@@ -535,7 +544,7 @@ return function(api)
             end
         end
         mods.result[who] = r
-        local name = net.party and coop.players and (coop.players[who == 0 and 1 or who] or {}).name or "your partner"
+        local name = nameOf(who)
         local line = string.format("Mods check with %s: %d the same; %d of this PC's %d aren't on theirs%s; %d of theirs "
             .. "aren't here; %d another version there%s.", name, r.same, #r.missing, r.mine,
             #r.missing > 0 and (" (" .. table.concat(r.missing, ", ") .. ")") or "", r.extra, #r.other,
@@ -545,10 +554,11 @@ return function(api)
             mods.logged[who] = line
             log(line)
         end
+        local of = net.runs
         if api.game and api.game.after then
-            api.game.after(TELL_AFTER_S, function() tell(who) end)
+            api.game.after(TELL_AFTER_S, function() tell(who, of) end)
         else
-            tell(who)
+            tell(who, of)
         end
         return r
     end
@@ -577,15 +587,30 @@ return function(api)
         end
     end
 
-    -- Whose a word is. A player's number comes with an event in a party alone, the relay's own tag. With two players
-    -- there is one partner, whatever a line says of itself: a made-up tag is no second player, with a count of its own.
+    -- Whose a word is: the place it is kept under, and the one its news is counted with. A player's number comes with
+    -- an event in a party alone, the host's relay's own tag (native/party.hpp).
     -- A tagged word can come ahead of the look that learns this is a party (coop.lua's watchParty, ten times a second,
     -- after the events): the relay is asked then, or another guest's word was taken for the host's.
+    -- The relay can't always say either. A guest learns of a party from the host's hello, which comes with the host's
+    -- first packet and then every two seconds: with that one packet lost, the other guests' words, said as this one
+    -- joined, are here first. So a guest keeps a word under its number all the same, as coop.lua does with every
+    -- other event, and as 1.7.7 and 1.7.8 kept a list. Counted with the host's then: with two players a number is made
+    -- up by whoever sent the word, and it gets no count of its own. A host's own relay is its party: with none, a
+    -- number is made up for sure, and the word is its one guest's.
     local function whoOf(from)
-        if from and not net.party and coop.watchParty then
+        if not from then
+            return 0, 0
+        end
+        if not net.party and coop.watchParty then
             coop.watchParty()
         end
-        return net.party and from or 0
+        if net.party then
+            return from, from
+        end
+        if net.role ~= "client" then
+            return 0, 0
+        end
+        return from, 0
     end
 
     coop.handlers.MODS = function(rest, from)
@@ -599,7 +624,7 @@ return function(api)
             or count > MAX then
             return
         end
-        local who = whoOf(from)
+        local who, counted = whoOf(from)
         local got = mods.incoming[who]
         if not got or got.id ~= id or got.parts ~= parts then
             got = { id = id, parts = parts, text = {}, n = 0 }
@@ -621,10 +646,10 @@ return function(api)
         end
         -- (A list is news at a link, at a join, or when a bench makes a mod up: more than a few a minute from one player
         -- is none, and each would be a comparison, a log line and a tip.)
-        local now, news = os.clock(), mods.news[who]
+        local now, news = os.clock(), mods.news[counted]
         if not news or now - news.since > 60 then
             news = { since = now, n = 0 }
-            mods.news[who] = news
+            mods.news[counted] = news
         end
         news.n = news.n + 1
         if news.n > NEWS_A_MINUTE then
@@ -659,11 +684,13 @@ return function(api)
     -- the tips about mods, which have the bar first.)
     local BUILDS_TIP = "the players here aren't all on the same update of the game. Update the game on every PC: co-op can "
         .. "go wrong between two updates."
-    local function tellBuilds(own, theirs, tries)
+    local function tellBuilds(own, theirs, of, tries)
         -- (Once a run of sync, whatever comes: a partner who says another size every ten seconds is no tip a minute,
         -- and doesn't write over what was told of mods, eight marks kept. The next run is the player's own doing, a
         -- Leave and a Join: another partner, on another update, is told of.)
-        if not (mods.on and net.enabled) or mods.buildsTold then
+        -- (And of the run it was heard in, as a tip about mods is: this one waits twenty seconds and more for its
+        -- turn. Told in the next run it was of a partner who isn't there, and used up that run's one tip.)
+        if not (mods.on and net.enabled) or of ~= net.runs or mods.buildsTold then
             return
         end
         local mark = hash(string.format("builds/%.0f/%.0f", math.min(own, theirs), math.max(own, theirs)))
@@ -671,7 +698,7 @@ return function(api)
             return
         end
         if not inWorld() and (tries or 0) < 40 and api.game and api.game.after then
-            api.game.after(3, function() tellBuilds(own, theirs, (tries or 0) + 1) end)   -- (no place for a tip in a load)
+            api.game.after(3, function() tellBuilds(own, theirs, of, (tries or 0) + 1) end)   -- (no place for a tip in a load)
             return
         end
         mods.buildsTold = true
@@ -688,22 +715,22 @@ return function(api)
         if not version or #version > 16 or #size > 12 or #loader > 14 then
             return
         end
-        local who = whoOf(from)
+        local who, counted = whoOf(from)
         local text = version .. " " .. size .. " " .. loader
         if mods.setups[who] == text then
             return              -- (no news: it comes again at every link, and for everyone who joins)
         end
-        local now, news = os.clock(), mods.setupNews[who]
+        local now, news = os.clock(), mods.setupNews[counted]
         if not news or now - news.since > 60 then
             news = { since = now, n = 0 }
-            mods.setupNews[who] = news
+            mods.setupNews[counted] = news
         end
         news.n = news.n + 1
         if news.n > NEWS_A_MINUTE then
             return
         end
         mods.setups[who] = text
-        local name = net.party and coop.players and (coop.players[who == 0 and 1 or who] or {}).name or "your partner"
+        local name = nameOf(who)
         local theirs, own = tonumber(size) or 0, tonumber(api.gameBuildSize) or 0
         local differ = theirs > 0 and own > 0 and theirs ~= own
         local line = string.format("Setup of %s: %s.", name, setupSaid(text))
@@ -714,10 +741,11 @@ return function(api)
         -- (Once for each time it is news: the same one again, at every link and for everyone who joins, never got here.)
         log(line)
         if differ then
+            local of = net.runs
             if api.game and api.game.after then
-                api.game.after(TELL_AFTER_S + 3 * TIP_S, function() tellBuilds(own, theirs) end)
+                api.game.after(TELL_AFTER_S + 3 * TIP_S, function() tellBuilds(own, theirs, of) end)
             else
-                tellBuilds(own, theirs)
+                tellBuilds(own, theirs, of)
             end
         end
     end
