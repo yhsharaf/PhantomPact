@@ -203,8 +203,26 @@ local function ordered(lines)
     return out
 end
 
+-- An event this version sends that the one before has no word for (and leaves, as it leaves every word it doesn't
+-- know): taken out before the two are compared, with its reason.
+--   448: SETUP, what a PC runs (Phantom Pact, the game's update, UE4SS), sent beside its mods' marks as it links.
+local NEW_WORDS = { "^E SETUP " }
+local function known(lines)
+    local out = {}
+    for _, line in ipairs(lines) do
+        local new = false
+        for _, p in ipairs(NEW_WORDS) do
+            new = new or line:find(p) ~= nil
+        end
+        if not new then
+            out[#out + 1] = line
+        end
+    end
+    return out
+end
+
 local function compare(what, a, b, out, oldRoot, newRoot)
-    a, b = ordered(a), ordered(b)
+    a, b = ordered(known(a)), ordered(known(b))
     local n = math.max(#a, #b)
     for i = 1, n do
         if not same(a[i], b[i], oldRoot, newRoot) then

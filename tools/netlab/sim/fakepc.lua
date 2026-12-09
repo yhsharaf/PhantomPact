@@ -1727,7 +1727,9 @@ local function files(pc)
                     elseif whence == "end" then
                         pos = #text + 1
                     end
-                    return #text
+                    -- (pc.sizes, a test's: a file said to be that long, as the game's own program is, half a gigabyte
+                    -- no test holds.)
+                    return pc.sizes and pc.sizes[key] or #text
                 end,
                 close = function() end,
             }

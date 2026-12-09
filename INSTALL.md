@@ -18,6 +18,7 @@ start.)
 
 1. **Phantom Blade Zero** on Steam.
 2. **UE4SS for Phantom Blade Zero** by Vercadi (Nexus Mods), version 1.0.3 or newer, installed in `PBZ\platform\steam`.
+   After a game update, take its newest version (1.0.4 is the one for the game's November 28 update).
 3. **Tailscale** (tailscale.com), both signed in to the same network.
 
 You don't need Python: the connection runs inside the game (`PBZCoop\dlls\main.dll`). Its source is in the GitHub
@@ -292,15 +293,21 @@ Phantom Pact changes no game files: it's a UE4SS Lua mod with a small DLL of its
   the same key opens with it. Gauntlet of Masters' menu is F5 unless you change "menuKey" in
   `ProjectPBZ\Content\Paks\~mods\BossRush.json` ("F2", say). `OnlinePanel = Off` in `PhantomPact.ini` frees F5; you
   then connect with the ini.
-- **UE4SS.** Use UE4SS for Phantom Blade Zero 1.0.3 or newer. Phantom Pact puts two files in `ue4ss\UE4SS_Signatures`; a
-  UE4SS package, or a mod that brings its own, replaces them. After installing or updating one of those, extract Phantom
-  Pact again.
+- **UE4SS.** Use UE4SS for Phantom Blade Zero 1.0.3 or newer, and its newest after a game update (1.0.4 for the
+  November 28 update). Phantom Pact puts two files in `ue4ss\UE4SS_Signatures`; a UE4SS package, or a mod that brings
+  its own, replaces them. After installing or updating one of those, extract Phantom Pact again. Install one UE4SS
+  package only: the other one on Nexus, "OFFICIAL UE4SS for PBZ" (UE4SS 4.0.0), is another build of the same loader,
+  not an add-on. Phantom Pact 1.7.9 fixes a crash of its partner sounds on UE4SS 4, but that package is the less tested
+  of the two here, and its page names the game before the November 28 update as the one it was tested on. The first
+  line of `ue4ss\UE4SS.log` says which one runs ("UE4SS - v3.0.1" is Vercadi's, "v4.0.0" the other).
 - **What your partner sees of your mods.** A mod changes files on one PC, so what it changes (an outfit, a weapon's
   look) can show on your partner's screen only if they have the same mod installed too: Phantom Pact never sends a
   mod's files. When you connect, each game tells the other which other mods it has (pak mods, UE4SS mods, and the
   JavaScript mods of PBZ Mods Menu and PBZModLoader), as marks only: no file and no mod name goes across. You're
   told once, by name, which of your mods your partner doesn't have. The UE4SS log has the comparison every time
-  ("Mods check with your partner"). `ModsCheck = Off` in `PhantomPact.ini` turns it off.
+  ("Mods check with your partner"). With the marks, each game says which Phantom Pact, which update of the game and
+  which UE4SS it runs: the log has that too ("Setup of your partner"), and you're told once if the two of you are on
+  different updates of the game. `ModsCheck = Off` in `PhantomPact.ini` turns all of it off.
 - **Looks and camera** (gore, blood, effects, FOV, camera distance): only your own screen, fine together. While you're
   down, and in a PvP finishing move, the camera is Phantom Pact's, so a camera mod doesn't show there.
 - **Your own fighting** (parry or deflect windows, animation cancels, damage, hit-stop): your own game judges the hits on
@@ -328,8 +335,17 @@ Phantom Pact changes no game files: it's a UE4SS Lua mod with a small DLL of its
   first (What you need, above). If it was there and has gone, your antivirus removed it: allow it, then install UE4SS
   again.
 - **UE4SS stops at launch with "AOB scans could not be completed" (`GNatives`, `GUObjectArray`):** a game update moved
-  what UE4SS looks for. The two files in `platform\steam\ue4ss\UE4SS_Signatures` from this zip handle the game as of the
-  November 4 update; if a later update breaks them, look for a newer Phantom Pact.
+  what UE4SS looks for. The two files in `platform\steam\ue4ss\UE4SS_Signatures` from this zip handle the game from
+  its November 4 update to its November 28 one (Steam build 26936481); if a later update breaks them, look for a newer
+  Phantom Pact.
+- **The game freezes or crashes a few minutes into co-op since a game update:** rule out the loader and leftovers
+  first. Every player needs the game's newest update (a PC that was offline can be one behind), the same Phantom Pact,
+  and one UE4SS package made for that update (What you need, above). The game's own advice with its November 28 update:
+  remove mods made for the game before it, and delete the shader cache, the folder `PBZ\ProjectPBZ\Saved\Cache` (the
+  game builds it again at its next start). From 1.7.9 the UE4SS log says what your partner runs ("Setup of your
+  partner": Phantom Pact, the game's update, UE4SS), and you're told if the two of you are on different updates of the
+  game. If it still happens, press F7 as the session starts and send both players' play logs (What to send in a bug
+  report, below).
 
 ## Connection problems
 

@@ -556,6 +556,12 @@ return function(api)
                 net.party and string.format(" (party of up to %s, number %s)", tostring(net.party), tostring(net.slot)) or "",
                 here, all, known, copies, held, net.stats and net.stats.sent or 0, net.stats and net.stats.received or 0,
                 #fights > 0 and (", boss fight " .. table.concat(fights, " ")) or "")
+            -- (coop.lua's noPause: how often the game paused itself and co-op un-paused it, since the last of these lines.)
+            local unpaused = (net.unpauses or 0) - (play.unpausesSaid or 0)
+            play.unpausesSaid = net.unpauses or 0
+            if unpaused > 0 then
+                out[#out] = out[#out] .. string.format(", the game un-paused %d times", unpaused)
+            end
         else
             out[#out + 1] = "co-op off"
         end
@@ -690,12 +696,20 @@ return function(api)
             line("SNAP " .. text)
         end
     end
+    -- (mods.lua: what this PC runs and what each partner said it runs: Phantom Pact, the game's build, UE4SS. 448.)
+    local function setups()
+        local text = api.mods and api.mods.snap and api.mods.snap()
+        if text then
+            line("SNAP " .. text)
+        end
+    end
     local function snapshot()
         try("the screens", screensUp)
         try("the player's body", bodyNow)
         try("the enemies near", enemiesNear)
         try("the nearest enemy", nearestEnemyProbe)
         try("the world's layers", worldLayers)
+        try("the setups", setups)
     end
 
     -- The story's point, by story.lua's own read of the game's quests (its point(): the mod's own turn at reading is put

@@ -21566,6 +21566,302 @@ local function otherMods()
     allErrors(l)
 end
 
+-- Each PC's setup (448): with its mods' marks a PC says what it runs (Phantom Pact, the game's update by its program's
+-- size, UE4SS), and the other writes that to its log; two updates of the game in one session are told once. (Nexus,
+-- 12-06: "since the latest game update ... my game freezes or their games start glitching": which PC ran what nobody
+-- could say, and a log is one PC's.)
+local function partnersSetup()
+    part("a partner's setup")
+    -- (PBZ.exe of Steam builds 26936481, 26367565 and 26266538: autostart.lua's list.)
+    local NEW, OLD, OLDER = 485600760, 498913272, 511072344
+    local TIP = "the players here aren't all on the same update of the game%. Update the game on every PC: co%-op can go "
+        .. "wrong between two updates%.$"
+    -- (The end of a line that says two updates differ, with this PC's own.)
+    local function warned(own)
+        return "%. WARNING: that isn't this PC's update of the game %(" .. own .. "%)%. Co%-op can go wrong between two "
+            .. "updates: update the game on every PC%.$"
+    end
+    local NO_LOADER = "a UE4SS that doesn't say its version"
+    local function tips(pc, pattern)
+        return count(pc.logs, "Status: " .. pattern)
+    end
+    -- A PC with the game's program of that size (none: no program there to read) and that UE4SS (none: one that
+    -- doesn't say).
+    local function running(sizes, loaders, more)
+        return function(pc, i)
+            if sizes[i] then
+                pc.files["PBZ.exe"], pc.sizes = "MZ", { ["PBZ.exe"] = sizes[i] }
+            end
+            local v = loaders and loaders[i]
+            if v then
+                pc.env.UE4SS = { GetVersion = function() return v[1], v[2], v[3] end }
+            end
+            if more then
+                more(pc, i)
+            end
+        end
+    end
+    local function playLogOf(pc)
+        local best
+        for name in pairs(pc.writing) do
+            if name:find("^playlog%-%d+%-%d+[%-%d]*%.txt$") and (not best or name > best) then
+                best = name
+            end
+        end
+        return best and Fake.fileText(pc, best) or ""
+    end
+
+    -- The game's newest update on both PCs, a UE4SS of its own on each.
+    local a = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = Always\n", nil,
+        running({ NEW, NEW }, { { 3, 0, 1 }, { 4, 0, 0 } }))
+    a:run(40)
+    local h, g = a.pcs[1], a.pcs[2]
+    local version = tostring(a.relay.version)       -- (these scripts' own)
+    local V = version:gsub("%p", "%%%0")
+    check(count(h.logs, "Game build: Steam build 26936481 %(tested%)%.$") == 1 and count(h.logs, "UE4SS 3%.0%.1%.$") == 1
+        and tips(h, "this game update isn't tested") == 0,
+        "a PC reads its game's update from its program's size: one this version knows is named, with no warning")
+    check(count(h.sent, "^E SETUP " .. V .. " 485600760 3%.0%.1$") >= 1 and count(g.sent, "^E SETUP " .. V .. " 485600760 4%.0%.0$") >= 1,
+        "as it links, each PC says what it runs: Phantom Pact's version, its game program's size, its UE4SS")
+    check(count(h.logs, "Setup of your partner: Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 4%.0%.0%.$") == 1
+        and count(g.logs, "Setup of your partner: Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 3%.0%.1%.$") == 1,
+        "and each PC's log has the other's, once though it came more than once")
+    check(tips(h, TIP) == 0 and tips(g, TIP) == 0 and count(h.logs, "WARNING: that isn't") == 0 and count(g.logs, "WARNING: that isn't") == 0
+        and h.files["mods_told.txt"] == nil, "the same update of the game on both: no warning, no tip, nothing kept")
+    h.keys["F7"] = true
+    a:run(0.2)
+    h.keys["F7"] = nil
+    a:run(0.2)
+    check(playLogOf(h):find("SNAP setups: here Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 3%.0%.1; your partner Phantom Pact "
+        .. V .. " on Steam build 26936481 with UE4SS 4%.0%.0\n") ~= nil, "a mark in the play log (F7) has both setups in one line")
+    allErrors(a)
+
+    -- Two updates of the game in one session: the host on the newest, the guest one behind.
+    local b = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, OLD }, { { 3, 0, 1 }, { 3, 0, 1 } }))
+    b:run(40)
+    h, g = b.pcs[1], b.pcs[2]
+    check(count(h.logs, "Setup of your partner: Phantom Pact " .. V .. " on Steam build 26367565 with UE4SS 3%.0%.1"
+            .. warned("Steam build 26936481")) == 1
+        and count(g.logs, "Setup of your partner: Phantom Pact " .. V .. " on Steam build 26936481 with UE4SS 3%.0%.1"
+            .. warned("Steam build 26367565")) == 1,
+        "two updates of the game in one session: each log says so, with the partner's update and this PC's")
+    check(tips(h, TIP) == 1 and tips(g, TIP) == 1, "and each player is told once, in a tip")
+    check((h.files["mods_told.txt"] or ""):find("^%x%x%x%x%x%x%x%x\n$") ~= nil and h.files["mods_told.txt"] == g.files["mods_told.txt"],
+        "what was told is kept, by the two updates whichever PC has which")
+    -- The link drops and comes back: the setup comes again; nothing is logged or said a second time.
+    g.cut = true
+    b:run(10)
+    check(next(h.env.PBZ.mods.setups) == nil, "the link gone: the partner's setup is forgotten")
+    g.cut = false
+    b:run(40)
+    check(h.env.PBZ.mods.setups[0] == version .. " 498913272 3.0.1" and count(h.logs, "Setup of your partner") == 1
+        and tips(h, TIP) == 1 and tips(g, TIP) == 1, "the link back: heard again, and neither logged nor told a second time")
+    allErrors(b)
+    -- The next session, the same two updates: the log says it again, a player told before isn't told again. Another
+    -- pair of updates is told.
+    local told = h.files["mods_told.txt"]
+    local n = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, OLD }, nil, function(pc, i)
+        if i == 1 then
+            pc.files["mods_told.txt"] = told
+        end
+    end))
+    n:run(40)
+    check(count(n.pcs[1].logs, "with " .. NO_LOADER .. warned("Steam build 26936481")) == 1 and tips(n.pcs[1], TIP) == 0
+        and tips(n.pcs[2], TIP) == 1,
+        "the next session: the log has it again, the player told before isn't told again, and one who wasn't is")
+    allErrors(n)
+    local o = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, OLDER }, nil, function(pc, i)
+        if i == 1 then
+            pc.files["mods_told.txt"] = told
+        end
+    end))
+    o:run(40)
+    check(tips(o.pcs[1], TIP) == 1 and select(2, (o.pcs[1].files["mods_told.txt"] or ""):gsub("\n", "\n")) == 2,
+        "another pair of updates is a new difference: told, and kept beside the first")
+    allErrors(o)
+
+    -- A game program that couldn't be read (0), and a UE4SS that doesn't say its version: written as they are, and no
+    -- difference is made of what isn't known.
+    local c = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ nil, NEW }))
+    c:run(40)
+    h, g = c.pcs[1], c.pcs[2]
+    check(count(h.sent, "^E SETUP " .. V .. " 0 0%.0%.0$") >= 1 and h.env.PBZ.gameBuildSize == nil
+        and count(g.logs, "Setup of your partner: Phantom Pact " .. V .. " on a game build that couldn't be read with " .. NO_LOADER .. "%.$") == 1
+        and count(h.logs, "Setup of your partner: Phantom Pact " .. V .. " on Steam build 26936481 with " .. NO_LOADER .. "%.$") == 1,
+        "a game program that couldn't be read goes as 0, and is written as that")
+    check(tips(h, TIP) == 0 and tips(g, TIP) == 0 and count(h.logs, "WARNING: that isn't") == 0 and count(g.logs, "WARNING: that isn't") == 0,
+        "what isn't known is no difference: no warning, no tip")
+    allErrors(c)
+
+    -- An update of the game this version doesn't know, on both PCs: each says so of its own (439's tip, once), and the two
+    -- are the same update: nothing more. Against one this version knows: a difference like any other.
+    local d = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ 123456789, 123456789 }))
+    d:run(40)
+    h, g = d.pcs[1], d.pcs[2]
+    check(count(h.logs, "WARNING: this game build %(PBZ%.exe 123456789 bytes%) wasn't tested with Phantom Pact " .. V .. "%.") == 1
+        and tips(h, "this game update isn't tested with this Phantom Pact version; some co%-op features may fail%.$") == 1
+        and tips(g, "this game update isn't tested with this Phantom Pact version") == 1,
+        "an update of the game this version doesn't know: the PC's own log says so and the player is told once (439)")
+    check(count(h.logs, "Setup of your partner: Phantom Pact " .. V .. " on a game build this version doesn't know %(PBZ%.exe of 123456789 bytes%) with "
+        .. NO_LOADER .. "%.$") == 1 and tips(h, TIP) == 0 and tips(g, TIP) == 0,
+        "the partner on that same update: named by its program's size, and no difference between the two")
+    allErrors(d)
+    local e = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ 123456789, NEW }))
+    e:run(40)
+    check(count(e.pcs[2].logs, "on a game build this version doesn't know %(PBZ%.exe of 123456789 bytes%) with " .. NO_LOADER
+        .. warned("Steam build 26936481")) == 1 and tips(e.pcs[1], TIP) == 1 and tips(e.pcs[2], TIP) == 1,
+        "an unknown update against a known one: a difference like any other, logged and told")
+    allErrors(e)
+
+    -- What isn't a setup is left: nothing kept, nothing logged, no error. Then a flood of them from one player.
+    local x = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, NEW }, { { 3, 0, 1 }, { 3, 0, 1 } }))
+    x:run(70)
+    h = x.pcs[1]
+    local was, lines = h.env.PBZ.mods.setups[0], #h.logs
+    -- (9.9.9: none of them is the setup already kept, which is no news whatever follows it.)
+    for _, bad in ipairs({ "", "9.9.9", "9.9.9 485600760", "9.9.9 485600760 3.0", "9.9.9 size 3.0.1", "9.9.9 -5 3.0.1",
+        "9.9.9 485600760 3.0.1 and more", "9.9.9<b> 485600760 3.0.1", "9.9.9  485600760 3.0.1", ("9"):rep(17) .. " 485600760 3.0.1",
+        "9.9.9 " .. ("9"):rep(13) .. " 3.0.1", "9.9.9 485600760 " .. ("9"):rep(9) .. ".0.1234", "9.9.9 485600760 3.0.1\n" }) do
+        h.env.PBZ.coop.handlers.SETUP(bad, nil)
+    end
+    check(was ~= nil and h.env.PBZ.mods.setups[0] == was and #h.logs == lines,
+        "thirteen words that aren't a setup (short, long, letters for numbers, more than three parts): left, nothing kept or logged")
+    -- (The same setup comes again at every link and for everyone who joins: no news, and none of the six.)
+    for _ = 1, 10 do
+        h.env.PBZ.coop.handlers.SETUP(was, nil)
+    end
+    for k = 1, 8 do
+        h.env.PBZ.coop.handlers.SETUP("0.0." .. k .. " 485600760 3.0.1", nil)
+    end
+    check(h.env.PBZ.mods.setups[0] == "0.0.6 485600760 3.0.1" and count(h.logs, "Setup of your partner: Phantom Pact 0%.0%.%d on ") == 6,
+        "the same setup ten times over is no news; then eight new ones at once from one player: six a minute are taken ("
+        .. tostring(h.env.PBZ.mods.setups[0]) .. ")")
+    allErrors(x)
+
+    -- Mods that differ too (three tips of their own): the tip about the game's updates comes after them, each with the
+    -- bar to itself for its four seconds.
+    local t = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, OLD }, nil, function(pc, i)
+        pc.mods = { paks = i == 1 and { { "zzz_Outfit_P.pak", 1000 }, { "Sword_P.pak", 500 } }
+            or { { "zzz_Outfit_P.pak", 1200 }, { "Hair_P.pak", 700 } } }
+    end))
+    local at = {}
+    for second = 1, 50 do
+        t:run(1)
+        local now = 0
+        for _, line in ipairs(t.pcs[1].logs) do
+            if line:find("Status: .*mods") or line:find("Status: " .. TIP) then
+                now = now + 1
+                if now > #at then
+                    at[now] = { second, line:find(TIP) ~= nil }
+                end
+            end
+        end
+    end
+    check(#at == 4 and at[4][2] and not (at[1][2] or at[2][2] or at[3][2]) and at[2][1] - at[1][1] >= 4 and at[3][1] - at[2][1] >= 4
+        and at[4][1] - at[3][1] >= 4,
+        "with mods that differ too: the three tips about mods, then the one about the game's updates, four seconds or more apart ("
+        .. #at .. " tips)")
+    allErrors(t)
+
+    -- ModsCheck = Off on one PC: it says nothing of itself and writes nothing of its partner. (A partner on a version
+    -- before 1.7.9 is the same to this one: no setup comes.)
+    local f = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, nil, nil, running({ NEW, OLD }, nil, function(pc, i)
+        if i == 2 then
+            pc.files["PhantomPact.ini"] = pc.files["PhantomPact.ini"] .. "ModsCheck = Off\n"
+        end
+    end))
+    f:run(40)
+    h, g = f.pcs[1], f.pcs[2]
+    check(count(g.sent, "^E SETUP") == 0 and count(g.logs, "Setup of") == 0 and tips(g, TIP) == 0,
+        "ModsCheck = Off: that PC sends no setup, and writes and says nothing of its partner's")
+    check(count(h.sent, "^E SETUP") >= 1 and count(h.logs, "Setup of") == 0 and tips(h, TIP) == 0,
+        "its partner hears none and says nothing, as of a partner on an older version")
+    allErrors(f)
+
+    -- More than two players, one of them an update behind: each log has the others by their number, and everyone is
+    -- told once.
+    local p = Session.new(SIM_SCRIPTS, { "Host", "Guest", "Guest", "Guest" }, true, ENEMIES, nil, nil, running({ NEW, NEW, OLD, NEW }))
+    p:run(60)
+    check(count(p.pcs[3].logs, "Setup of the host %(purple%): Phantom Pact " .. V .. " on Steam build 26936481 with " .. NO_LOADER
+            .. warned("Steam build 26367565")) == 1
+        and count(p.pcs[3].logs, "Setup of player 2 %(green%): [^\n]*WARNING: that isn't") == 1
+        and count(p.pcs[3].logs, "Setup of player 4 %(blue%): [^\n]*WARNING: that isn't") == 1,
+        "a party, one player an update behind: that player's log has each of the others, by their number")
+    check(count(p.pcs[1].logs, "Setup of player 3 %(gold%): Phantom Pact " .. V .. " on Steam build 26367565 with " .. NO_LOADER
+            .. warned("Steam build 26936481")) == 1
+        and count(p.pcs[1].logs, "Setup of player 2 %(green%): Phantom Pact " .. V .. " on Steam build 26936481 with " .. NO_LOADER .. "%.$") == 1
+        and count(p.pcs[2].logs, "Setup of player 3 %(gold%): [^\n]*WARNING: that isn't") == 1
+        and count(p.pcs[2].logs, "Setup of player 4 %(blue%): [^\n]*" .. NO_LOADER .. "%.$") == 1,
+        "the others' logs: player 3 is an update behind, the rest are on this PC's")
+    check(everyone(p, function(pc) return tips(pc, TIP) == 1 end), "and everyone is told once that the updates differ")
+    allErrors(p)
+end
+
+-- Linked, the game doesn't stay paused (coop.lua's noPause, from 1.5.0: a partner's world goes on). From 1.7.9 each
+-- un-pause is counted for the play log, and the UE4SS log says once when the game pauses itself over and over:
+-- something of its own keeps asking for a pause co-op can't give it. (449: the game's update of 2026-11-28 brought a
+-- Photo Mode with a handler of its own for the game's pause.)
+local function pausedWhileLinked()
+    part("the game's pause while linked")
+    local SAID = "The game paused itself 20 times in 10 s while linked, and co%-op un%-paused it each time: something of the game's "
+        .. "own keeps asking for the pause"
+    local s = Session.new(SIM_SCRIPTS, { "Host", "Guest" }, false, ENEMIES, "PlayLog = Always\n")
+    s:run(12)
+    local h, g = s.pcs[1], s.pcs[2]
+    local net = h.env.PBZ.coop.net
+    -- (Every STATE line's count, added up.)
+    local function inPlayLog(pc)
+        local best
+        for name in pairs(pc.writing) do
+            if name:find("^playlog%-%d+%-%d+[%-%d]*%.txt$") and (not best or name > best) then
+                best = name
+            end
+        end
+        local n = 0
+        for k in (best and Fake.fileText(pc, best) or ""):gmatch("STATE [^\n]*co%-op host, [^\n]*, the game un%-paused (%d+) times") do
+            n = n + tonumber(k)
+        end
+        return n
+    end
+    check(net.unpauses == nil and inPlayLog(h) == 0, "nothing paused the game: nothing counted, and no word of it in the play log")
+    -- A menu of the game's: one pause.
+    h.paused = true
+    s:run(0.2)
+    check(h.paused == false and net.unpauses == 1 and count(h.logs, SAID) == 0, "a pause while linked (a menu) is undone and counted: nothing is said of one")
+    -- Menus opened and closed, six in three seconds; then fifteen more a while later: no word of those either.
+    for _ = 1, 5 do
+        h.paused = true
+        s:run(0.5)
+    end
+    s:run(11)
+    for _ = 1, 15 do
+        h.paused = true
+        s:run(0.3)
+    end
+    check(net.unpauses == 21 and count(h.logs, SAID) == 0,
+        "twenty-one in all, never twenty within ten seconds (menus opened and closed): nothing said (" .. tostring(net.unpauses) .. ")")
+    s:run(11)
+    check(inPlayLog(h) == 21, "the play log's STATE lines say how many, between them all of them (" .. inPlayLog(h) .. ")")
+    -- Something of the game's own that asks for the pause every frame, for two seconds; then for twelve more.
+    s:run(2, function() h.paused = true end)
+    check(count(h.logs, SAID .. " %(a screen of its own, or its Photo Mode%)%. Co%-op can't pause: the other player's world goes on%.$") == 1,
+        "the game pausing itself every frame: said once in the log, as soon as it is twenty in ten seconds")
+    s:run(12, function() h.paused = true end)
+    s:run(11)
+    check(count(h.logs, SAID) == 1 and net.unpauses > 400 and inPlayLog(h) == net.unpauses,
+        "and not again that session; the play log has every one (" .. tostring(net.unpauses) .. ")")
+    check(g.env.PBZ.coop.net.unpauses == nil and count(g.logs, SAID) == 0, "the other player's game, never paused: nothing counted or said there")
+    -- Not linked: a pause is the game's own to keep.
+    g.cut = true
+    s:run(10)
+    local before = net.unpauses
+    h.paused = true
+    s:run(2)
+    check(h.paused == true and net.unpauses == before, "with no partner linked, a pause stays: the game's own")
+    h.paused = false
+    allErrors(s)
+end
+
 return function(print_, scripts)
     out = print_
     SIM_SCRIPTS = scripts
@@ -21722,6 +22018,8 @@ return function(print_, scripts)
     anEnemysJump()
     aCopysDeath()
     otherMods()
+    partnersSetup()
+    pausedWhileLinked()
     freeTravelAndSaves()
     return failed == 0
 end

@@ -18,6 +18,12 @@
 -- A difference is told once, not at every link: most players keep a mod or two of their own (a map, a menu), by
 -- choice. What was told is kept in mods_told.txt beside the settings; the log has the comparison every time, and the
 -- "mods" command says it again. ModsCheck = Off in PhantomPact.ini: nothing is listed, sent or compared here.
+--
+-- With the marks goes this PC's setup: "SETUP <Phantom Pact's version> <PBZ.exe's size, 0 unknown> <UE4SS a.b.c>" (448).
+-- What comes back is written to the log and to the play log's snapshot, so one player's log says what both PCs ran: the
+-- first thing a report needs, and the one nobody could say of "since the latest game update ... my game freezes or
+-- their games start glitching" (Nexus, 12-06). Two updates of the game in one session are told once, as a difference
+-- in mods is: after a game update one PC is often an update behind. An older version leaves the word and sends none.
 
 return function(api)
     local log = api.log
@@ -25,7 +31,7 @@ return function(api)
     local net = coop.net
 
     local mods = { on = true, own = nil, incoming = {}, theirs = {}, result = {}, logged = {}, told = {}, news = {}, sent = 0,
-        heard = 0, fakes = {} }
+        heard = 0, fakes = {}, setups = {}, setupLogged = {}, setupNews = {} }
 
     local PAK = { pak = true, utoc = true, ucas = true }
     local MAX = 320                 -- marks sent at most, and taken from one partner
@@ -322,12 +328,23 @@ return function(api)
         return list
     end
 
-    -- This PC's marks, to everyone linked.
+    -- This PC's setup, as it goes to a partner: Phantom Pact's version, the game's build by PBZ.exe's size (autostart.lua
+    -- read it; 0 where it couldn't) and the loader's version (0.0.0 where UE4SS doesn't say).
+    function mods.setup()
+        local major, minor, patch = 0, 0, 0
+        pcall(function() major, minor, patch = api.game.loaderVersion() end)
+        local version = tostring(api.version or "0"):gsub("[^%w%.%-]", "")
+        return string.format("%s %.0f %.0f.%.0f.%.0f", version ~= "" and version or "0", tonumber(api.gameBuildSize) or 0,
+            tonumber(major) or 0, tonumber(minor) or 0, tonumber(patch) or 0)
+    end
+
+    -- This PC's marks and its setup, to everyone linked.
     local sendId = 0
     function mods.send()
         if not (mods.on and net.enabled and coop.linked()) then
             return false
         end
+        coop.sendEvent("SETUP", mods.setup())
         local list = mods.list()
         if mods.blind then
             return false
@@ -587,6 +604,100 @@ return function(api)
         mods.compare(who, their)
     end
 
+    -- A build's name for a line: the Steam build where this version knows PBZ.exe's size (autostart.lua's list).
+    local function buildName(size)
+        if api.gameBuildName then
+            return api.gameBuildName(size)
+        end
+        return size > 0 and string.format("PBZ.exe of %.0f bytes", size) or "a game build that couldn't be read"
+    end
+
+    -- A setup as a line says it.
+    local function setupSaid(text)
+        local version, size, loader = text:match("^(%S+) (%d+) (%S+)$")
+        return string.format("Phantom Pact %s on %s with %s", tostring(version), buildName(tonumber(size) or 0),
+            loader == "0.0.0" and "a UE4SS that doesn't say its version" or ("UE4SS " .. tostring(loader)))
+    end
+
+    -- Two updates of the game in one session: told once for each pair of them, kept with what was told of mods. (After
+    -- the tips about mods, which have the bar first.)
+    local BUILDS_TIP = "the players here aren't all on the same update of the game. Update the game on every PC: co-op can "
+        .. "go wrong between two updates."
+    local function tellBuilds(own, theirs, tries)
+        if not (mods.on and net.enabled) then
+            return
+        end
+        local mark = hash(string.format("builds/%.0f/%.0f", math.min(own, theirs), math.max(own, theirs)))
+        if toldBefore(mark) or not (api.status and api.status.notify) then
+            return
+        end
+        if not inWorld() and (tries or 0) < 40 and api.game and api.game.after then
+            api.game.after(3, function() tellBuilds(own, theirs, (tries or 0) + 1) end)   -- (no place for a tip in a load)
+            return
+        end
+        keepTold(mark)
+        api.status.notify("builds", BUILDS_TIP, true)
+    end
+
+    coop.handlers.SETUP = function(rest, from)
+        if not mods.on then
+            return
+        end
+        local version, size, loader = (rest or ""):match("^([%w%.%-]+) (%d+) (%d+%.%d+%.%d+)$")
+        if not version or #version > 16 or #size > 12 or #loader > 14 then
+            return
+        end
+        local who = from or 0
+        local text = version .. " " .. size .. " " .. loader
+        if mods.setups[who] == text then
+            return              -- (no news: it comes again at every link, and for everyone who joins)
+        end
+        local now, news = os.clock(), mods.setupNews[who]
+        if not news or now - news.since > 60 then
+            news = { since = now, n = 0 }
+            mods.setupNews[who] = news
+        end
+        news.n = news.n + 1
+        if news.n > NEWS_A_MINUTE then
+            return
+        end
+        mods.setups[who] = text
+        local name = net.party and coop.players and (coop.players[who == 0 and 1 or who] or {}).name or "your partner"
+        local theirs, own = tonumber(size) or 0, tonumber(api.gameBuildSize) or 0
+        local differ = theirs > 0 and own > 0 and theirs ~= own
+        local line = string.format("Setup of %s: %s.", name, setupSaid(text))
+        if differ then
+            line = line .. " WARNING: that isn't this PC's update of the game (" .. buildName(own)
+                .. "). Co-op can go wrong between two updates: update the game on every PC."
+        end
+        -- (Once as it stands: the link comes back after every long loading screen, and with it the same setup.)
+        if mods.setupLogged[who] ~= line then
+            mods.setupLogged[who] = line
+            log(line)
+        end
+        if differ then
+            if api.game and api.game.after then
+                api.game.after(TELL_AFTER_S + 3 * TIP_S, function() tellBuilds(own, theirs) end)
+            else
+                tellBuilds(own, theirs)
+            end
+        end
+    end
+
+    -- For the play log's mark (F7): what this PC runs, and each partner it has heard from.
+    function mods.snap()
+        if not mods.on then
+            return nil
+        end
+        local out = {}
+        for who, text in pairs(mods.setups) do
+            out[#out + 1] = (who == 0 and "your partner " or ("player " .. tostring(who) .. " ")) .. setupSaid(text)
+        end
+        table.sort(out)
+        table.insert(out, 1, "setups: here " .. setupSaid(mods.setup()))
+        return table.concat(out, "; ")
+    end
+
     -- Someone started sync anew, or joined a party: they know nothing of this PC's mods yet.
     local syncStarted = coop.handlers.S
     coop.handlers.S = function(...)
@@ -602,7 +713,7 @@ return function(api)
     end
 
     local function forget()
-        mods.incoming, mods.theirs, mods.result = {}, {}, {}
+        mods.incoming, mods.theirs, mods.result, mods.setups = {}, {}, {}, {}
     end
 
     -- This PC's own link, as it comes up: told once to whoever is there. (And forgotten as it goes: the next partner is

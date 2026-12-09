@@ -25,6 +25,7 @@ return function(api)
         end
         local size = f:seek("end")
         f:close()
+        api.gameBuildSize = size        -- (said to a partner beside this PC's mods: mods.lua's SETUP, 448)
         if KNOWN_BUILDS[size] then
             log("Game build: " .. KNOWN_BUILDS[size] .. " (tested).")
         else
@@ -42,6 +43,15 @@ return function(api)
             log(string.format("UE4SS %d.%d.%d.", major, minor, patch))
         end
     end)
+    -- A game build's name for a line, this PC's or a partner's (mods.lua): the Steam build where this version knows
+    -- the size.
+    function api.gameBuildName(size)
+        size = tonumber(size) or 0
+        if size <= 0 then
+            return "a game build that couldn't be read"
+        end
+        return KNOWN_BUILDS[size] or string.format("a game build this version doesn't know (PBZ.exe of %.0f bytes)", size)
+    end
 
     local function readText(path)
         local f = io.open(path, "r")

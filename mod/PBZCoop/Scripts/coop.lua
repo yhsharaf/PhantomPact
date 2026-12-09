@@ -48,6 +48,10 @@
 --       DLAY <map> <state>:<layer path>;...   host -> guests: the story layers of its map that aren't as they start
 --                            (state 0 unloaded, 1 loaded, 2 activated), for a guest on that map to switch the same
 --       DLAYE <map> <n>      host -> guests: that was the whole picture, n layers (what isn't in it is as it starts)
+--     since 1.7.9 (mods.lua, beside MODS). The same:
+--       SETUP <version> <PBZ.exe bytes> <UE4SS a.b.c>   what the sender runs: Phantom Pact, the game's build by its
+--                            program's size (0 unread) and the loader (0.0.0 unsaid): written to the log there, and
+--                            two updates of the game in one session are told once
 --
 -- Roles: the host's world is the truth for enemies (positions, health, deaths); the client mirrors it and
 -- reports its own hits. Each side shows the other's player as a "ghost" Hun steered by movement input.
@@ -1355,6 +1359,8 @@ return function(api)
     -- A name that is one PC's alone: an actor's own (an enemy no spawner with an id made), or an older build's name
     -- for a spawner the game made as it ran (game.runtimeName, 410). Never a ghost twin's.
     net.MOUNTS_S = 0.5            -- client: what one this game runs rides is asked at most this often (handover.rides)
+    net.UNPAUSE_S = 10            -- the game pausing itself this many times in this long while linked is said once (noPause)
+    net.UNPAUSE_MANY = 20
     net.MOUNT_NEAR_CM = 500       -- client: the host's line of a mount is within this of its line of the rider
     net.NO_RIDERS = {}
     net.MINE_MOUNT_S = 1.5        -- client: what a rider this game runs rode this lately is still its mount
@@ -5735,11 +5741,27 @@ return function(api)
         end
     end
 
+    -- Linked, the game doesn't stay paused: a partner's world goes on, and a host's enemies are everyone's. Each time is
+    -- counted (the play log's STATE says how many), and it is said once when the game pauses itself over and over:
+    -- something of its own keeps asking for a pause co-op can't give it. (449: the game's update of 2026-11-28 brought a
+    -- Photo Mode with a handler of its own for the game's pause. What it does as co-op un-pauses under it isn't known.)
     extraTicksEarly.noPause = function()
         if linked() then
             local controller, pawn = getPlayer1()
             if valid(pawn) and api.gs():IsGamePaused(controller) then
                 api.gs():SetGamePaused(controller, false)
+                local now = os.clock()
+                net.unpauses = (net.unpauses or 0) + 1
+                if now - (net.unpauseSince or -1000) > net.UNPAUSE_S then
+                    net.unpauseSince, net.unpauseRun = now, 0
+                end
+                net.unpauseRun = (net.unpauseRun or 0) + 1
+                if net.unpauseRun == net.UNPAUSE_MANY and not net.unpauseSaid then
+                    net.unpauseSaid = true
+                    log(string.format("The game paused itself %d times in %d s while linked, and co-op un-paused it each time: "
+                        .. "something of the game's own keeps asking for the pause (a screen of its own, or its Photo Mode). "
+                        .. "Co-op can't pause: the other player's world goes on.", net.UNPAUSE_MANY, net.UNPAUSE_S))
+                end
             end
         end
     end

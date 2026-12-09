@@ -11,7 +11,7 @@
 ## 需要准备(双方都要)
 
 1. Steam 上的《影之刃零》。
-2. Vercadi 制作的 **UE4SS for Phantom Blade Zero**(Nexus Mods),1.0.3 或更新版本,安装到 `PBZ\platform\steam`。
+2. Vercadi 制作的 **UE4SS for Phantom Blade Zero**(Nexus Mods),1.0.3 或更新版本,安装到 `PBZ\platform\steam`。游戏更新后请换用它的最新版本(对应游戏 11 月 28 日更新的是 1.0.4)。
 3. 一款虚拟局域网工具,双方连到同一网络:**UU 加速器的联机功能**、Tailscale、Hamachi、Radmin 或 ZeroTier 都可以。
 
 不需要安装 Python:联机程序运行在游戏内部(`PBZCoop\dlls\main.dll`),源代码在 GitHub 仓库的 `native/` 目录。
@@ -148,8 +148,8 @@ PvPvE 暂不支持处决(架势被破只会硬直),只限两名玩家。
 Phantom Pact 不修改任何游戏文件:它是一个 UE4SS Lua 模组,带一个自己的小 DLL,可以和大多数模组一起使用。
 
 - **按键。** F3、F5、F6 和 F7 属于 Phantom Pact(F7 开始记录游玩日志,之后在其中标记当前时刻),PvP 比赛中还有 F。用同一个键的模组会同时打开。Gauntlet of Masters 的菜单默认也是 F5,可在 `ProjectPBZ\Content\Paks\~mods\BossRush.json` 里修改 "menuKey"(例如改成 "F2")。在 `PhantomPact.ini` 设置 `OnlinePanel = Off` 可以让出 F5,之后用 ini 连接。
-- **UE4SS。** 请使用适用于幻刃零 1.0.3 或更新版本的 UE4SS。Phantom Pact 会在 `ue4ss\UE4SS_Signatures` 放两个文件;自带 UE4SS 的整合包或模组会覆盖它们。安装或更新这类东西之后,请重新解压一次 Phantom Pact。
-- **队友能看到你的模组吗。** 模组改的是一台电脑上的文件,所以它带来的变化(服装、武器外观)只有在队友也安装了同一个模组时,才可能显示在队友的屏幕上:Phantom Pact 不会传送任何模组文件。连接时,双方的游戏会互相告知各自装了哪些其他模组(pak 模组、UE4SS 模组,以及 PBZ Mods Menu 和 PBZModLoader 的 JavaScript 模组;只传标记,不传文件,也不传模组名称);如果队友没有你的某些模组,游戏会按名称提示你一次。每次的比较结果都写在 UE4SS 日志里(“Mods check with your partner”)。在 `PhantomPact.ini` 里设置 `ModsCheck = Off` 可以关闭。
+- **UE4SS。** 请使用适用于幻刃零 1.0.3 或更新版本的 UE4SS,游戏更新后请换用它的最新版本(对应 11 月 28 日更新的是 1.0.4)。Phantom Pact 会在 `ue4ss\UE4SS_Signatures` 放两个文件;自带 UE4SS 的整合包或模组会覆盖它们。安装或更新这类东西之后,请重新解压一次 Phantom Pact。只能安装一个 UE4SS 包:Nexus 上的另一个 “OFFICIAL UE4SS for PBZ”(UE4SS 4.0.0)是同一个加载器的另一个版本,不是附加组件。Phantom Pact 1.7.9 修复了队友音效在 UE4SS 4 上的一个崩溃,但这个包在这里测试得较少,它的页面写明测试用的是 11 月 28 日更新之前的游戏。`ue4ss\UE4SS.log` 的第一行会写明运行的是哪一个(“UE4SS - v3.0.1” 是 Vercadi 的,“v4.0.0” 是另一个)。
+- **队友能看到你的模组吗。** 模组改的是一台电脑上的文件,所以它带来的变化(服装、武器外观)只有在队友也安装了同一个模组时,才可能显示在队友的屏幕上:Phantom Pact 不会传送任何模组文件。连接时,双方的游戏会互相告知各自装了哪些其他模组(pak 模组、UE4SS 模组,以及 PBZ Mods Menu 和 PBZModLoader 的 JavaScript 模组;只传标记,不传文件,也不传模组名称);如果队友没有你的某些模组,游戏会按名称提示你一次。每次的比较结果都写在 UE4SS 日志里(“Mods check with your partner”)。同时,双方的游戏还会互相告知各自的 Phantom Pact 版本、游戏版本和 UE4SS 版本:这些也写在日志里(“Setup of your partner”);如果你们用的不是同一个游戏版本,游戏会提示你一次。在 `PhantomPact.ini` 里设置 `ModsCheck = Off` 可以全部关闭。
 - **画面和镜头**(血腥、血迹、特效、视野、镜头距离):只影响你自己的屏幕,可以一起使用。你倒下时以及 PvP 处决时,镜头由 Phantom Pact 控制,所以镜头模组在那时不生效。
 - **你自己的战斗**(弹反或格挡判定、动作取消、伤害、顿帧):落在你身上的攻击由你自己的游戏判定,所以在合作中这类模组只对你自己生效。在 PvP 比赛(F6)中这不公平,或者双方画面不一致(你取消掉的一刀在对手屏幕上仍可能命中):比赛中所有人应使用相同的模组,或者都不用。比赛中游戏每一帧都以正常速度运行,所以其他模组的慢动作或顿帧在比赛中不会出现。
 - **首领连战和竞技场模式**(Gauntlet of Masters、Phantom Master Ninja):仅限单人。联机时首领由房主的世界决定:房主已击败的首领一出现在客人那边就会死亡;这类模式生成的敌人只在你的电脑上(队友看到你在和空气战斗);联机时进行一轮可能会改变队友的存档。请先离开联机(F5 > LEAVE,或 `Role = Off`),并备份存档。
@@ -163,6 +163,8 @@ Phantom Pact 不修改任何游戏文件:它是一个 UE4SS Lua 模组,带一个
 - **`connected=no`,或者感觉卡顿:** 见下面的“连接问题”。
 - **完全没有 `[PBZCoop] Loaded` 这一行:** UE4SS 没有安装在 `PBZ\platform\steam`,或模组文件夹不在 `platform\steam\ue4ss\Mods\PBZCoop`。
 - **`platform\steam` 里没有 `dwmapi.dll`:** 这个文件属于 UE4SS,不是本模组的。请先安装 Phantom Blade Zero 版 UE4SS(见上面的“需要准备”)。如果原来有、后来不见了,是杀毒软件删除了它:把它加入白名单,然后重新安装 UE4SS。
+- **UE4SS 启动时停在 “AOB scans could not be completed”(`GNatives`、`GUObjectArray`):** 游戏更新移动了 UE4SS 要找的东西。本压缩包放在 `platform\steam\ue4ss\UE4SS_Signatures` 里的两个文件适用于 11 月 4 日更新到 11 月 28 日更新(Steam build 26936481)的游戏;如果以后的更新让它们失效,请留意新版 Phantom Pact。
+- **游戏更新后,联机几分钟就卡死或崩溃:** 先排除加载器和旧文件的问题。每位玩家都要更新到最新的游戏版本(离线过的电脑可能落后一个版本)、使用同一个版本的 Phantom Pact,并且只安装一个对应该游戏版本的 UE4SS 包(见上面的“需要准备”)。游戏 11 月 28 日更新时官方的建议是:移除为更新前的游戏制作的模组,并删除着色器缓存文件夹 `PBZ\ProjectPBZ\Saved\Cache`(游戏下次启动时会重新生成)。从 1.7.9 起,UE4SS 日志会写明队友运行的是什么(“Setup of your partner”:Phantom Pact、游戏版本、UE4SS);如果你们用的不是同一个游戏版本,游戏会提示你。如果问题仍然出现,请在开始联机时按 F7,并把两位玩家的游玩日志都发给我们(见下面的“提交问题时要附上什么”)。
 
 ## 连接问题
 
