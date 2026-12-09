@@ -24,6 +24,15 @@
 -- here is checked for its class first, and each kind of call leaves a note in a file before its first few of a
 -- session and takes it out a moment after. A session that finds a note left was ended inside that call: that one
 -- thing is done another way from then on, or no more, and the log says so (see "the guard" below).
+--
+-- The callback (454). The game's call for a sound on an actor has a callback to hand over, and the mod has none. It
+-- gave an empty table for it, and UE4SS reads a table there wrongly: it takes the table off its stack too soon, then
+-- reads the next value, a plain false, as if that were the table (its push_delegateproperty: every build from
+-- 2025-11-06 to its makers' fix of 2026-11-27, so the build the install guide names and 4.0.0 alike). What that read
+-- finds is left-over memory: on the bench nothing, each time; on another PC or another build of UE4SS it can end the
+-- game, and not only in a session's first few calls, the ones the guard notes. Nothing is handed for the callback
+-- now (nil, which UE4SS takes for none), on every UE4SS. The guard's file starts over with it (GUARD_EPOCH): a
+-- session ended inside a hit's sound left the chooser's note too, and that PC heard and saw no partner's hit again.
 
 return function(api)
     local log, valid, game = api.log, api.valid, api.game
@@ -78,7 +87,8 @@ return function(api)
     -- (The game ending for another reason inside those seconds counts the same. So only a kind's first GUARD_FIRST
     -- calls of a session leave a note: seconds of a session, not all of it.)
     local GUARD_FILE = "hitfx_guard.txt"
-    local GUARD_EPOCH = "epoch 1"   -- (its number goes up when these calls are made another way: every PC starts over)
+    local GUARD_EPOCH = "epoch 2"   -- (its number goes up when these calls are made another way: every PC starts over)
+    --   (2, 454: a sound on an actor with nothing handed for its callback. 1: versions 1.7.5 to 1.7.8.)
     local GUARD_KINDS = { "swing", "hit", "blood", "ask", "learn" }
     local GUARD_LAST = { swing = 3, hit = 3, blood = 2, ask = 2, learn = 2 }
     local GUARD_INSIDE = { swing = "a partner's swing sound", hit = "a partner's hit sound",
@@ -198,6 +208,10 @@ return function(api)
         for line in text:gmatch("[^\r\n]+") do
             lines[#lines + 1] = line
         end
+        if lines[1] ~= GUARD_EPOCH and (lines[1] or ""):match("^epoch %d+$") then
+            log("Partner hit sounds: the guard's file is from an older version of the mod, whose calls into the game "
+                .. "were made another way: what it held back on this PC starts over.")
+        end
         if lines[1] == GUARD_EPOCH then
             for i = 2, #lines do
                 local word, rest = lines[i]:match("^(%a+) (.+)$")
@@ -243,6 +257,9 @@ return function(api)
     -- Keep the sound at the actor's position and retain any stronger guard decision.
     -- (Pull request 26, Reliacrt. Every UE4SS 4 and later, not 4.0.0 alone: no later build is known to be free of it,
     -- and the sound at its place is as good. The loader's version is pbz.lua's to ask: game.loaderMajor.)
+    -- (454: the fault is UE4SS's reading of a table given for the callback, and the build the install guide names
+    -- has it as 4.0.0 does. No table is handed for it any more, on any UE4SS. UE4SS 4 keeps the call at a place all
+    -- the same, as pull request 26 set it.)
     if game.loaderMajor() >= 4 then
         guard.way.swing = math.max(2, guard.way.swing)
         guard.way.hit = math.max(2, guard.way.hit)
@@ -314,7 +331,8 @@ return function(api)
         end
         if way == 1 then
             guardEnter(kind, what)
-            pcall(function() id = ak:PostEvent(ev, actor, 0, {}, false) end)
+            -- (nil for the callback, never a table: "the callback" at the top.)
+            pcall(function() id = ak:PostEvent(ev, actor, 0, nil, false) end)
             return id
         end
         if guard.placeArgs == false then

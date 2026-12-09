@@ -297,8 +297,9 @@ Phantom Pact changes no game files: it's a UE4SS Lua mod with a small DLL of its
   November 28 update). Phantom Pact puts two files in `ue4ss\UE4SS_Signatures`; a UE4SS package, or a mod that brings
   its own, replaces them. After installing or updating one of those, extract Phantom Pact again. Install one UE4SS
   package only: the other one on Nexus, "OFFICIAL UE4SS for PBZ" (UE4SS 4.0.0), is another build of the same loader,
-  not an add-on. Phantom Pact 1.7.9 fixes a crash of its partner sounds on UE4SS 4, but that package is the less tested
-  of the two here, and its page names the game before the November 28 update as the one it was tested on. UE4SS
+  not an add-on. Phantom Pact 1.7.9 fixes a crash of its partner sounds that either package could set off. The 4.0.0
+  package is the less tested of the two here, and its page names the game before the November 28 update as the one it
+  was tested on. UE4SS
   4.0.0 also has a freeze of its own, fixed only in UE4SS builds after it: a mod that loads something inside a
   Blueprint hook stops the game for good (Phantom Pact doesn't; another mod may). The first line of
   `ue4ss\UE4SS.log` says which one runs ("UE4SS - v3.0.1" is Vercadi's, "v4.0.0" the other), and on UE4SS 4
@@ -343,7 +344,9 @@ Phantom Pact changes no game files: it's a UE4SS Lua mod with a small DLL of its
   Phantom Pact.
 - **The game freezes or crashes a few minutes into co-op since a game update:** rule out the loader and leftovers
   first. Every player needs the game's newest update (a PC that was offline can be one behind), the same Phantom Pact,
-  and one UE4SS package made for that update (What you need, above). The game's own advice with its November 28 update:
+  and one UE4SS package made for that update (What you need, above). Use Phantom Pact 1.7.9 or newer: before it, a
+  partner's swing or hit sound (`PartnerHitSounds`, on by default) could end the game, on some PCs and not on others
+  (on an older version, `PartnerHitSounds = Off` on every PC avoids it). The game's own advice with its November 28 update:
   remove mods made for the game before it, and delete the shader cache, the folder `PBZ\ProjectPBZ\Saved\Cache` (the
   game builds it again at its next start). From 1.7.9 the UE4SS log says what your partner runs ("Setup of your
   partner": Phantom Pact, the game's update, UE4SS), and you're told if the two of you are on different updates of the

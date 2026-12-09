@@ -8875,6 +8875,7 @@ end
 
 local function partnerHitSounds()
     part("partner hit sounds")
+    Fake.callbackTables = 0     -- (454: tables handed for a sound call's callback, counted by the sound engine's fakes)
     local CHOOSER_FN = "/PBZCombatAsset/Prototypes/Hitreact/BP_HitEffectPlayer_Chooser.BP_HitEffectPlayer_Chooser_C:GetEffectData"
     local ON = "PartnerHitSounds = On\n"
     -- (The hero's blade, a light hit on flesh, as the bench saw the chooser asked.)
@@ -8923,7 +8924,15 @@ local function partnerHitSounds()
         pc.asked, pc.sounds, pc.bloodAt = {}, {}, {}
         pc.hitSound = Fake.object(pc, "AkAudioEvent")
         local ak = Fake.object(pc, "AkGameplayStatics")
-        Fake.put(ak, "PostEvent", function(_, event, actor)
+        Fake.put(ak, "PostEvent", function(_, event, actor, mask, callback)
+            -- (454) The callback as UE4SS takes it: nil for none. A table is its fault (it reads one wrongly, and what
+            -- comes of that is left-over memory's to say): counted here, for the part's last check. Anything else it
+            -- refuses.
+            if type(callback) == "table" then
+                Fake.callbackTables = (Fake.callbackTables or 0) + 1
+            elseif callback ~= nil then
+                error("PostEvent: PostEventCallback takes a table or nil")
+            end
             if event == pc.hitSound then
                 pc.sounds[#pc.sounds + 1] = actor
             end
@@ -9424,6 +9433,7 @@ local function partnerHitSounds()
     -- a session that finds one left does that kind another way, or no more.
     do
         local FILE = "hitfx_guard.txt"
+        local OLDER = "Partner hit sounds: the guard's file is from an older version of the mod"
         local function guardOf(pc)
             return pc.env.PBZ.hitfx.guard or { way = {}, skip = {} }     -- (none in scripts before 413)
         end
@@ -9459,7 +9469,7 @@ local function partnerHitSounds()
         local t, hh, gg = after(nil)
         local asks, sounds, placed, blood = partnerHit(t, hh)
         local file = hh.files[FILE] or ""
-        check(asks == 1 and sounds == 1 and placed == 0 and blood == #BLOOD and file:find("^epoch 1\n") ~= nil
+        check(asks == 1 and sounds == 1 and placed == 0 and blood == #BLOOD and file:find("^epoch 2\n") ~= nil
             and file:find("\nbusy ask Physical.Slash.TangBlade.Player Normal.Light Meat\n", 1, true) ~= nil
             and file:find("\nbusy hit " .. HIT_EV .. "\n", 1, true) ~= nil
             and file:find("\nbusy blood " .. BLOOD[1] .. "\n", 1, true) ~= nil
@@ -9488,7 +9498,7 @@ local function partnerHitSounds()
         allErrors(t)
 
         -- The last session ended inside a hit's sound on an enemy: at the enemy's place from now on.
-        t, hh, gg = after("epoch 1\nbusy hit " .. HIT_EV .. "\n")
+        t, hh, gg = after("epoch 2\nbusy hit " .. HIT_EV .. "\n")
         local e
         asks, sounds, placed, blood, e = partnerHit(t, hh)
         local where = hh.soundsAt[#hh.soundsAt] or {}
@@ -9498,32 +9508,33 @@ local function partnerHitSounds()
             .. "nothing on the body, and the blood as before (" .. sounds .. " on it, " .. placed .. " at its place)")
         file = hh.files[FILE] or ""
         check(said(hh, "a partner's hit sound %(SFX_Hit_Slash%)%. A partner's hit sounds are played at their place") == 1
-            and file:find("\nhit 2\n", 1, true) ~= nil and guardOf(gg).way.hit == 1,
-            "it says so in the log once, keeps it in its file, and the other PC is as it was (" .. (file:gsub("\n", " | ")) .. ")")
+            and file:find("\nhit 2\n", 1, true) ~= nil and guardOf(gg).way.hit == 1 and count(hh.logs, OLDER) == 0,
+            "it says so in the log once, keeps it in its file, and the other PC is as it was; nothing is said of an "
+            .. "older version's file (" .. (file:gsub("\n", " | ")) .. ")")
         t:run(2.5)
-        check(hh.files[FILE] == "epoch 1\nhit 2\n", "the note of the new way's first call goes like any other: the file "
+        check(hh.files[FILE] == "epoch 2\nhit 2\n", "the note of the new way's first call goes like any other: the file "
             .. "keeps the step alone (" .. tostring(hh.files[FILE]):gsub("\n", " | ") .. ")")
         allErrors(t)
         -- The same on a sound engine whose call for a place takes a name for the event first.
-        t, hh, gg = after("epoch 1\nbusy hit " .. HIT_EV .. "\n", true)
+        t, hh, gg = after("epoch 2\nbusy hit " .. HIT_EV .. "\n", true)
         asks, sounds, placed, blood = partnerHit(t, hh)
         check(sounds == 0 and placed == 1 and guardOf(hh).placeArgs == 5,
             "a sound engine whose call for a place takes a name for the event too: found by trying, and posted (" .. placed .. ")")
         allErrors(t)
         -- Ended inside that call too: no hit sounds at all, the blood still.
-        t, hh, gg = after("epoch 1\nhit 2\nbusy hit " .. HIT_EV .. "\n")
+        t, hh, gg = after("epoch 2\nhit 2\nbusy hit " .. HIT_EV .. "\n")
         asks, sounds, placed, blood = partnerHit(t, hh)
         check(guardOf(hh).way.hit == 3 and asks == 1 and sounds == 0 and placed == 0 and blood == #BLOOD
             and said(hh, "a partner's hit sound %(SFX_Hit_Slash%)%. A partner's hit sounds are off on this PC") == 1,
             "a session ended inside the call at a place too: no hit sounds on this PC any more, the blood plays")
         allErrors(t)
         -- Ended inside the blood: the sound alone. Inside the chooser's ask: neither, and nothing is asked.
-        t, hh, gg = after("epoch 1\nbusy blood " .. BLOOD[1] .. "\n")
+        t, hh, gg = after("epoch 2\nbusy blood " .. BLOOD[1] .. "\n")
         asks, sounds, placed, blood = partnerHit(t, hh)
         check(asks == 1 and sounds == 1 and blood == 0 and said(hh, "the blood of a partner's hit %(NS_Blood_Hit_A%)") == 1,
             "a session ended inside a hit's blood: the sound alone from then on (" .. sounds .. " sound, " .. blood .. " blood)")
         allErrors(t)
-        t, hh, gg = after("epoch 1\nbusy ask Physical.Slash.TangBlade.Player Normal.Light Meat\n")
+        t, hh, gg = after("epoch 2\nbusy ask Physical.Slash.TangBlade.Player Normal.Light Meat\n")
         asks, sounds, placed, blood = partnerHit(t, hh)
         check(asks == 0 and sounds == 0 and placed == 0 and blood == 0 and guardOf(hh).way.ask == 2,
             "a session ended inside the game's choice of a hit's effects: nothing is asked or played there any more")
@@ -9535,19 +9546,33 @@ local function partnerHitSounds()
         check(#sent(hh) == 1 and once(gg, Session.enemyOn(gg, "thug1")), "its own hits still go, and the partner plays them")
         allErrors(t)
         -- A file of another epoch counts for nothing and goes; one with rubbish in it is read without an error.
-        t, hh, gg = after("epoch 0\nhit 3\nask 2\nbusy blood " .. BLOOD[1] .. "\n")
+        -- (454) Epoch 1 is what 1.7.5 to 1.7.8 wrote, when a table was handed for the sound's callback: a session ended
+        -- inside a hit's sound left the chooser's note too, and no partner's hit was heard or seen on that PC again.
+        t, hh, gg = after("epoch 1\nhit 3\nask 2\nbusy blood " .. BLOOD[1] .. "\n")
         local gone = hh.files[FILE] == nil
         asks, sounds, placed, blood = partnerHit(t, hh)
         check(gone and asks == 1 and sounds == 1 and blood == #BLOOD and said(hh, "") == 0,
             "a guard file of another epoch (these calls made another way since): nothing of it counts, and it is gone")
+        check(count(hh.logs, OLDER) == 1 and count(gg.logs, OLDER) == 0,
+            "and the log says once that an older version's file starts over, on that PC alone ("
+            .. count(hh.logs, OLDER) .. ", " .. count(gg.logs, OLDER) .. ")")
         allErrors(t)
-        t, hh, gg = after("epoch 1\nhit 1e400\nswing x\n\nbusy\nbusy nothing here\nask 9\nlearn\n")
+        t, hh, gg = after("hit 3\nask 2\n")
+        local unread = hh.files[FILE] == nil
+        asks, sounds, placed, blood = partnerHit(t, hh)
+        check(unread and asks == 1 and sounds == 1 and blood == #BLOOD and count(hh.logs, OLDER) == 0,
+            "a file with no epoch in its first line: nothing of it counts either, and nothing is said of an older version")
+        allErrors(t)
+        t, hh, gg = after("epoch 2\nhit 1e400\nswing x\n\nbusy\nbusy nothing here\nask 9\nlearn\n")
         asks, sounds, placed, blood = partnerHit(t, hh)
         check(asks == 1 and sounds == 1 and blood == #BLOOD and count(hh.logs, "the guard's file can't be read") == 0,
             "a guard file with rubbish in it: read without an error, what it can't mean left out")
         allErrors(t)
     end
 
+    -- (454) Through all of the above, every sound on an enemy was posted with nothing for its callback.
+    check(Fake.callbackTables == 0, "nothing is ever handed for the sound call's callback: UE4SS reads a table there "
+        .. "wrongly, the install guide's build as 4.0.0 does (" .. tostring(Fake.callbackTables) .. " tables handed)")
     check(Session.shippedIni():match("\nPartnerHitSounds = ([^\r\n]+)") == "On", "the ini as it ships has PartnerHitSounds = On")
 end
 
@@ -9560,6 +9585,7 @@ end
 -- nothing new sent.
 local function partnerSwingSounds()
     part("partner swing sounds")
+    Fake.callbackTables = 0     -- (454, as in the part before)
     local ON = "PartnerHitSounds = On\n"
     local SWORD, CANNON = "/PBZCombatAsset/ActorData/Weapon/Sword.Sword", "/PBZCombatAsset/ActorData/Weapon/Cannon.Cannon"
     local function move(name)
@@ -9597,7 +9623,15 @@ local function partnerSwingSounds()
         local light, heavy, fire = event(LIGHT_EV), event(HEAVY_EV), event(FIRE_EV)
         pc.swingSounds = {}
         local ak = Fake.object(pc, "AkGameplayStatics")
-        Fake.put(ak, "PostEvent", function(_, ev, actor)
+        Fake.put(ak, "PostEvent", function(_, ev, actor, mask, callback)
+            -- (454) The callback as UE4SS takes it: nil for none. A table is its fault (it reads one wrongly, and what
+            -- comes of that is left-over memory's to say): counted here, for the part's last check. Anything else it
+            -- refuses.
+            if type(callback) == "table" then
+                Fake.callbackTables = (Fake.callbackTables or 0) + 1
+            elseif callback ~= nil then
+                error("PostEvent: PostEventCallback takes a table or nil")
+            end
             pc.swingSounds[#pc.swingSounds + 1] = { ev = ev and rawget(ev, "__path"), on = actor, at = pc.now }
             return 1
         end)
@@ -10012,7 +10046,7 @@ local function partnerSwingSounds()
         local t, hh, gg = after(nil)
         t:run(2)
         local file = hh.files[FILE] or ""
-        check(count(hh.logs, LEARNED) == 1 and file == "epoch 1\nbusy learn " .. SWORD .. "\n",
+        check(count(hh.logs, LEARNED) == 1 and file == "epoch 2\nbusy learn " .. SWORD .. "\n",
             "the guard: while a partner's weapon is read, and 2 s on, its note is in the guard's file ("
             .. (file:gsub("\n", " | ")) .. ")")
         t:run(2.5)
@@ -10060,7 +10094,7 @@ local function partnerSwingSounds()
         allErrors(t)
 
         -- The last session ended inside a swing's sound on a figure: at the figure's place from now on.
-        t, hh, gg = after("epoch 1\nbusy swing " .. LIGHT_EV .. "\n")
+        t, hh, gg = after("epoch 2\nbusy swing " .. LIGHT_EV .. "\n")
         t:run(2)
         local t0
         on, placed, t0 = guestSwings(t, hh, gg, A1)
@@ -10074,21 +10108,21 @@ local function partnerSwingSounds()
             "it says so in the log, and in the setting's own line")
         allErrors(t)
         -- The same on a sound engine whose call for a place takes a name for the event first.
-        t, hh, gg = after("epoch 1\nbusy swing " .. LIGHT_EV .. "\n", true)
+        t, hh, gg = after("epoch 2\nbusy swing " .. LIGHT_EV .. "\n", true)
         t:run(2)
         on, placed = guestSwings(t, hh, gg, A1)
         check(#on == 0 and #placed == 1 and guardOf(hh).placeArgs == 5,
             "a sound engine whose call for a place takes a name for the event too: found by trying, and posted (" .. #placed .. ")")
         allErrors(t)
         -- Ended inside that call too: no swing sounds, and no weapon is read for them.
-        t, hh, gg = after("epoch 1\nswing 2\nbusy swing " .. LIGHT_EV .. "\n")
+        t, hh, gg = after("epoch 2\nswing 2\nbusy swing " .. LIGHT_EV .. "\n")
         t:run(2)
         on, placed = guestSwings(t, hh, gg, A1)
         check(guardOf(hh).way.swing == 3 and #on == 0 and #placed == 0 and count(hh.logs, LEARNED) == 0,
             "a session ended inside the call at a place too: no swing sounds on this PC any more, and no weapon read for them")
         allErrors(t)
         -- Ended inside the reading of a weapon: that weapon is passed over, another is read and heard.
-        t, hh, gg = after("epoch 1\nbusy learn " .. SWORD .. "\n")
+        t, hh, gg = after("epoch 2\nbusy learn " .. SWORD .. "\n")
         t:run(3)
         on, placed = guestSwings(t, hh, gg, A1)
         local skipped = count(hh.logs, LEARNED) == 0 and #on == 0 and #placed == 0
@@ -10102,7 +10136,7 @@ local function partnerSwingSounds()
             .. "the file, said in the log), another they take up is read and heard")
         allErrors(t)
         -- A second weapon's reading ended a session: none is read any more.
-        t, hh, gg = after("epoch 1\nskip " .. CANNON .. "\nbusy learn " .. SWORD .. "\n")
+        t, hh, gg = after("epoch 2\nskip " .. CANNON .. "\nbusy learn " .. SWORD .. "\n")
         t:run(3)
         Session.hold(gg, CANNON, true)
         t:run(3)
@@ -10112,6 +10146,10 @@ local function partnerSwingSounds()
             "two weapons whose reading ended a session: no weapon is read on this PC any more")
         allErrors(t)
     end
+    -- (454) Through all of the above (a swing's sound on a figure, the mod's own on an actor, UE4SS 3 and 4), the sound
+    -- call was handed nothing for its callback.
+    check(Fake.callbackTables == 0, "nothing is ever handed for the sound call's callback, by a swing's sound or the "
+        .. "mod's own, on any UE4SS (" .. tostring(Fake.callbackTables) .. " tables handed)")
 end
 
 -- A boss beaten in co-op is beaten in both saves, and two saves that disagree are brought round to the host's.

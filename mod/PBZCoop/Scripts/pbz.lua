@@ -3217,9 +3217,11 @@ return function(api)
 
     -- UE4SS's own version, the loader this mod runs in: its three numbers (3, 0, 1 for the build the install guide
     -- names; 4, 0, 0 for UE4SS's release of 2026-11-12, which some players run), zeros where it can't be asked. Asked
-    -- once. What it is for: 4 handles a game call's callback (a delegate) by new code of its own, and an empty one
-    -- handed over, as 3 took it, crashed two guests there (pull request 26, Reliacrt: both stacks inside that
-    -- conversion). Every 4.x is held to be so till one is seen that isn't: a call that needs no callback is as good.
+    -- once. What it is for: an empty table handed for a game call's callback (a delegate) crashed two guests on 4
+    -- (pull request 26, Reliacrt: both stacks inside that conversion), and the mod's sounds go by a call that needs
+    -- none there. Every 4.x is held to be so till one is seen that isn't: a call that needs no callback is as good.
+    -- (454: that conversion is the same code in the build the install guide names, and wrong in both. No table is
+    -- handed for a callback on any UE4SS now: hitfx.lua, "the callback".)
     function game.loaderVersion()
         if game.loaderSeen == nil then
             local major, minor, patch = 0, 0, 0
@@ -3286,7 +3288,9 @@ return function(api)
             end
             return nil
         end
-        local ok, id = pcall(function() return lib:PostEvent(ev, actor, 0, {}, false) end)
+        -- (454: nil for the callback, never a table. UE4SS reads a table there wrongly, the build the install guide
+        -- names as 4.0.0 does: hitfx.lua, "the callback".)
+        local ok, id = pcall(function() return lib:PostEvent(ev, actor, 0, nil, false) end)
         return ok and id or nil
     end
 
