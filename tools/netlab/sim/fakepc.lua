@@ -495,12 +495,14 @@ function Fake.fogWall(pc, x1, y1, x2, y2, z)
 end
 
 -- A fog wall all the way round an arena: a closed spline through the points given ({ x, y } each, in order), laid at z.
--- Open until closed, as Fake.fogWall's.
-function Fake.fogRing(pc, pts, z)
+-- Open until closed, as Fake.fogWall's. line: where the wall really runs, when that isn't straight from point to
+-- point (a round wall's curve, given as a finer ring of { x, y }); the spline still gives the points as its own.
+function Fake.fogRing(pc, pts, z, line)
+    line = line or pts
     local function nearest(at)
         local best, bestGap, bestRight = nil, math.huge, nil
-        for i = 1, #pts do
-            local a, b = pts[i], pts[i % #pts + 1]
+        for i = 1, #line do
+            local a, b = line[i], line[i % #line + 1]
             local dx, dy = b[1] - a[1], b[2] - a[2]
             local len2 = dx * dx + dy * dy
             local t = math.max(0, math.min(1, ((at.X - a[1]) * dx + (at.Y - a[2]) * dy) / len2))
@@ -1185,7 +1187,8 @@ function Fake.sceneManager(pc)
         rate = 1, posAt = 0, since = 0 })
     defs(pc, m, {
         -- (held: the game still says a scene is on with nothing of it playing, a test's to set. The manager's own
-        -- FinishSequence ends that; finishTakes: what that call takes, for a game whose call isn't the one expected.)
+        -- FinishSequence ends that; finishTakes: what that call takes, for a game whose call isn't the one expected;
+        -- finishThrows: the look at what it takes fails.)
         IsInSequence = function(self) return rawget(self, "__fields").playing or rawget(self, "__fields").held == true end,
         GetCurrentSequence = function(self) return rawget(self, "__fields").sequence end,
         FinishSequence = function(self)
@@ -1195,6 +1198,9 @@ function Fake.sceneManager(pc)
         ForEachFunction = function(self, fn)
             for _, n in ipairs({ "StartSequence", "FinishSequence", "IsInSequence" }) do
                 fn({ GetFName = function() return name(n) end, ForEachProperty = function(_, each)
+                    if n == "FinishSequence" and rawget(self, "__fields").finishThrows then
+                        error("the look at what FinishSequence takes failed")
+                    end
                     for _, p in ipairs(n == "FinishSequence" and rawget(self, "__fields").finishTakes or {}) do
                         each({ GetFName = function() return name(p) end })
                     end
@@ -1228,6 +1234,21 @@ function Fake.sceneManager(pc)
     })
     put(m, "ActiveSessionPlayer", m)
     return m
+end
+
+-- A sequence actor of the level's own, with its own player, of the sequence given: stopped till the test sets the
+-- player's playing or paused. Returns the actor and its player.
+function Fake.sequenceActor(pc, sequence)
+    local player = object(pc, "LevelSequencePlayer", { playing = false, paused = false })
+    defs(pc, player, {
+        IsPlaying = function(self) return rawget(self, "__fields").playing == true end,
+        IsPaused = function(self) return rawget(self, "__fields").paused == true end,
+        GetSequence = function() return sequence end,
+    })
+    local actor = object(pc, "LevelSequenceActor", { SequencePlayer = player })
+    pc.sequenceActors = pc.sequenceActors or {}
+    pc.sequenceActors[#pc.sequenceActors + 1] = actor
+    return actor, player
 end
 
 -- One of the story's trigger boxes, made as it runs (TriggerBox_<n>): a place's scene begins as this world's player
@@ -2905,6 +2926,8 @@ function Fake.new(id, scripts, ini, link)
             return { pc.bell }
         elseif class == "PBZAbilityNodesComponent" then
             return pc.tree and { pc.tree } or {}
+        elseif class == "LevelSequenceActor" and pc.sequenceActors then
+            return pc.sequenceActors        -- (Fake.sequenceActor's; a chest's own is reached through its chest)
         end
         -- Anything spawned, by its class's name (a clone ghost's: the player's class).
         local out = {}

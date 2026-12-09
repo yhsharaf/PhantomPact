@@ -167,7 +167,12 @@ sent as `D`, host `K` killed the client copy).
   looks that come round every second or so (pickups, chests, stones, the pickup card, chains, switches, world
   layers) ask `game.maySearch()` first and call `game.searched()` after the look, so no frame has two of them
   (445). A new look of that kind does the same. In the chests part of pbz.lua `searched` is a table (the piles
-  searched): call `game.searched()` there.
+  searched): call `game.searched()` there. A search made once, as a partner's word comes or a fight begins,
+  marks its frame too (446).
+- A guard that says "this isn't waiting on anything" has to ask for each kind of waiting by name (playing, paused,
+  a session of either kind): "nothing is playing" alone took a paused scene for a dead one (446). And a list read
+  by walking something is known only once the walk has ended: begun before it, a failed walk reads as an empty
+  list.
 
 ## PvP (`pvp.lua`, `PvP = On`)
 

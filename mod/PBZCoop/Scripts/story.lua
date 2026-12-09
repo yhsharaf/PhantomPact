@@ -1039,9 +1039,10 @@ return function(api)
     -- A scene the game holds with nothing of it playing (pbz.lua's game.sceneHeld), on a guest: the same dead end,
     -- however it came about. After HELD_S of it with the camera on the player, who stands where they stood, isn't
     -- down, has no QTE to answer, no talk, no card, no menu and no screen of the game's up, in a game not paused:
-    -- ended the game's own way (game.endHeldScene), HELD_TRIES times at most, and said in the log with what was
+    -- ended the game's own way (game.endHeldScene), HELD_TRIES times at most in one such hold and HELD_RUN in one run
+    -- of the game (446: a hold that comes and goes had two more each time), and said in the log with what was
     -- done. Never a scene that plays or waits on the player, and never on the host, whose scenes the mod doesn't end.
-    tog.HELD_S, tog.HELD_TRIES, tog.HELD_CM = 20, 2, 30
+    tog.HELD_S, tog.HELD_TRIES, tog.HELD_CM, tog.HELD_RUN = 20, 2, 30, 20
     function tog.watchHeld(now, name)
         local net = coop.net
         local held, sequence = false, nil
@@ -1058,7 +1059,7 @@ return function(api)
             tog.held = { since = now, x = l.X, y = l.Y, z = l.Z, tries = h and h.tries or 0 }
             return
         end
-        if now - h.since < tog.HELD_S or h.tries >= tog.HELD_TRIES then
+        if now - h.since < tog.HELD_S or h.tries >= tog.HELD_TRIES or (tog.heldRun or 0) >= tog.HELD_RUN then
             return
         end
         h.since = now           -- (asked again after as long, whatever comes of this look)
@@ -1071,9 +1072,14 @@ return function(api)
             return
         end
         h.tries = h.tries + 1
-        log(string.format("In a scene (%s) for %d s with nothing of it playing, and you haven't been able to move: ending it the game's own way.",
+        tog.heldRun = (tog.heldRun or 0) + 1
+        log(string.format("In a scene (%s) for %d s with nothing of it playing, and you haven't moved in it: ending it the game's own way.",
             tostring(sequence or "its name isn't known"), tog.HELD_S))
         log("That scene: " .. tostring(game.endHeldScene()) .. ".")
+        if tog.heldRun == tog.HELD_RUN then
+            log(string.format("That was the %dth scene ended so in this run of the game: no more are, till the game is started again.",
+                tog.HELD_RUN))
+        end
     end
 
     local function mapWord()
@@ -1610,7 +1616,7 @@ return function(api)
         end
         tog.watchHeld(now, name)
         if not name then
-            ended = nil
+            ended, tog.skipTried = nil, nil
             return
         end
         local t = coop.net.target
@@ -1626,7 +1632,14 @@ return function(api)
             elseif game.skipScene(name) then
                 ended = name                    -- (until it takes: the scene's player can be found a moment after it starts)
                 log("The host skipped " .. name .. ": skipped here too.")
+            else
+                tog.skipTried = name            -- (not taken at this look: tried again till LATE_S is over, and said then)
             end
+        elseif tog.skipTried == name and name ~= ended and hostSkipped[name] and now - hostSkipped[name] > LATE_S then
+            -- (446: a skip that never took was silent. This world's scene has no player found, or another sequence's.)
+            tog.skipTried = nil
+            log(string.format("The host skipped %s, and this world's scene couldn't be sent to its end in %d s: yours plays on.",
+                name, LATE_S))
         end
     end
 

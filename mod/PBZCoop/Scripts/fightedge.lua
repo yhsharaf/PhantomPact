@@ -276,9 +276,9 @@ return function(api)
                 local loop = false
                 pcall(function() loop = s:IsClosedLoop() == true end)
                 local d = { door = door, name = door:GetFName():ToString(), pts = pts, loop = loop and #pts >= 3 }
-                if not d.loop then
-                    d.arenaSide = ((center.X - at.X) * right.X + (center.Y - at.Y) * right.Y) >= 0
-                end
+                -- (The side the boss stood on, by the wall's own line where it's nearest: all there is to go by for a
+                -- gate, and asked of a ring as well, fe.outside.)
+                d.arenaSide = ((center.X - at.X) * right.X + (center.Y - at.Y) * right.Y) >= 0
                 local z = 0
                 for _, p in ipairs(pts) do
                     z = z + p.Z
@@ -286,6 +286,9 @@ return function(api)
                 d.z = #pts > 0 and z / #pts or at.Z
                 out[#out + 1] = d
             end)
+        end
+        if game.searched then
+            game.searched()         -- (a search of every object, at a fight's start: this frame is taken. 445, 446)
         end
         return out
     end
@@ -315,15 +318,13 @@ return function(api)
             if math.abs(spot.Z - d.z) <= fe.FLOOR_CM then
                 local at, right = nearOn(d.door, spot)
                 if at and flat(at, spot) <= fe.GATE_CM then
-                    if d.loop then
-                        if not inRing(d.pts, spot.X, spot.Y) then
-                            return d
-                        end
-                    else
-                        local side = ((spot.X - at.X) * right.X + (spot.Y - at.Y) * right.Y) >= 0
-                        if side ~= d.arenaSide then
-                            return d
-                        end
+                    -- (Past the wall's own line, by its right-hand side where it's nearest: a ring's is the same side
+                    -- all the way round. A ring must be past its points' line as well. 446, the read-through of 1.7.9:
+                    -- the points are a rough ring inside a round wall's curve, so by them alone a player inside the
+                    -- wall, between two points, read as out and was told to get back in.)
+                    local side = ((spot.X - at.X) * right.X + (spot.Y - at.Y) * right.Y) >= 0
+                    if side ~= d.arenaSide and not (d.loop and inRing(d.pts, spot.X, spot.Y)) then
+                        return d
                     end
                 end
             end

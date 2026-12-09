@@ -8549,7 +8549,43 @@ return function(api)
         local session = nil
         pcall(function() session = seqManager.ActiveSessionPlayer end)
         if not valid(session) then
-            return scenePlayer() == nil, nil
+            -- (A session of the manager's other kind is a scene alive, as sequenceOn takes it: nothing of it can be
+            -- asked here. And with no session at all, a sequence actor's own player that plays, or that waits paused
+            -- as one does for an answer, is no dead end either. The paused ones are looked for once a second, a
+            -- search of every object, in a frame of its own (445); with no look in the last 3 s nothing is known,
+            -- and that's not held. 446, the read-through of 1.7.9: by "none playing" alone, a scene only paused
+            -- read as held.)
+            local proxy = false
+            pcall(function() proxy = valid(seqManager.ActiveSessionProxy) end)
+            if proxy or scenePlayer() ~= nil then
+                return false
+            end
+            local now = os.clock()
+            if now - (game.heldLookAt or -1e9) >= 1.0 and game.maySearch() then
+                game.heldLookAt, game.heldWaits = now, false
+                local current = nil
+                pcall(function()
+                    local s = seqManager:GetCurrentSequence()
+                    if valid(s) then
+                        current = s:GetFName():ToString()
+                    end
+                end)
+                for _, a in ipairs(FindAllOf("LevelSequenceActor") or {}) do
+                    local ok, waits = pcall(function()
+                        local p = valid(a) and a.SequencePlayer
+                        return valid(p) and p:IsPaused() == true and (current == nil or sceneOf(p) == current)
+                    end)
+                    if ok and waits == true then
+                        game.heldWaits = true
+                        break
+                    end
+                end
+                game.searched()         -- (this frame is taken: 445)
+            end
+            if now - (game.heldLookAt or -1e9) > 3.0 then
+                return false
+            end
+            return not game.heldWaits, nil
         end
         local stopped = false
         pcall(function() stopped = session:IsPlaying() ~= true and session:IsPaused() ~= true end)
@@ -8573,23 +8609,30 @@ return function(api)
                 while valid(cls) and takes == nil and depth < 4 do
                     cls:ForEachFunction(function(fn)
                         if takes == nil and fn:GetFName():ToString() == "FinishSequence" then
-                            takes = {}
+                            -- (Known only once the walk over what it takes has ended: one that threw leaves it
+                            -- unread, and an unread call isn't made. 446: the list was begun before the walk, so a
+                            -- walk that failed read as "takes nothing".)
+                            game.finishSeen = true
+                            local found = {}
                             fn:ForEachProperty(function(p)
                                 local n = p:GetFName():ToString()
                                 if n ~= "ReturnValue" then
-                                    takes[#takes + 1] = n
+                                    found[#found + 1] = n
                                 end
                             end)
+                            takes = found
                         end
                     end)
                     cls, depth = cls:GetSuperStruct(), depth + 1
                 end
             end)
-            game.finishTakes = takes or false
+            game.finishTakes = takes or (game.finishSeen and "unread") or false
         end
         local did, takes = {}, game.finishTakes
         if takes == false then
             did[#did + 1] = "the game has no FinishSequence to call"
+        elseif takes == "unread" then
+            did[#did + 1] = "what FinishSequence takes couldn't be read here, so it wasn't called"
         elseif #takes > 0 then
             did[#did + 1] = "FinishSequence takes (" .. table.concat(takes, ", ") .. ") here, so it wasn't called"
         else

@@ -15969,6 +15969,256 @@ local function oneSearchAFrame()
     allErrors(p)
 end
 
+-- 446. What a read-through of 1.7.9's new code found before its release: places looser than they said, none seen to
+-- go wrong. The held scene's guards (441): a scene only paused, or alive in a session of the manager's other kind,
+-- read as held; a failed look at what FinishSequence takes read as "takes nothing", and it was called; a hold that
+-- comes and goes had two tries each time, without end. A ring wall's line (443) was its points', so a player inside
+-- a round wall, between two of its points, read as past it. A host's skip that never took here was silent. Two
+-- searches of every object didn't mark their frame (445).
+local function whatTheReadThroughFound()
+    part("what the read-through of 1.7.9 found")
+    local NAME = "Seq046-2-QTE-Goal-Seq047"
+    local OUT = "Status: you're past the arena's edge and its walls are down"
+    local PARTNER_OUT = "Status: your partner is past the arena's edge"
+    local function named(n)
+        return { GetFName = function() return { ToString = function() return n end } end, IsValid = function() return true end }
+    end
+    -- (As aSceneWithAQte's dead end: the game says a scene is on, nothing of it plays, the camera is on the player.
+    -- Here with no session player of the manager's left: what a sequence actor's own player does then decides.)
+    local function hold(session, pc, takes)
+        Session.scene(pc, true, NAME)
+        Fake.put(pc.scene, "ActiveSessionPlayer", pc.scene)
+        session:run(1)
+        Session.scene(pc, false)
+        Fake.put(pc.scene, "sequence", named(NAME))
+        Fake.put(pc.scene, "finishTakes", takes)
+        Fake.put(pc.scene, "ActiveSessionPlayer", nil)
+        Fake.put(pc.scene, "held", true)
+    end
+    local function finished(pc)
+        return field(pc.scene, "finished") or 0
+    end
+    -- A PC's searches for one class: how many, and how many left their frame free for another (asked at the frame's end).
+    local function marks(pc, class)
+        local find, seen = pc.env.FindAllOf, { n = 0, unmarked = 0, frame = 1 }
+        pc.env.FindAllOf = function(c)
+            if c == class then
+                seen.n, seen.at = seen.n + 1, seen.frame
+            end
+            return find(c)
+        end
+        seen.each = function()
+            if seen.at == seen.frame and pc.env.PBZ.game.maySearch() then
+                seen.unmarked = seen.unmarked + 1
+            end
+            seen.frame = seen.frame + 1
+        end
+        return seen
+    end
+
+    -- The held scene. A session of the manager's other kind is a scene alive.
+    local a, _, ag = pair()
+    a:run(2)
+    hold(a, ag)
+    Fake.put(ag.scene, "ActiveSessionProxy", named("proxy"))
+    a:run(45)
+    check(finished(ag) == 0 and field(ag.scene, "held") == true,
+        "a scene with nothing playing, in a session of the manager's other kind (a proxy): a scene alive, left alone")
+    Fake.put(ag.scene, "ActiveSessionProxy", nil)
+    a:run(23)
+    check(finished(ag) == 1, "without it, and still nothing playing: held, and ended 20 s on")
+    allErrors(a)
+
+    -- A sequence actor's own player, paused as one is for an answer: the scene waits.
+    local b, _, bg = pair()
+    b:run(2)
+    hold(b, bg)
+    local _, waits = Fake.sequenceActor(bg, named(NAME))
+    Fake.put(waits, "paused", true)
+    b:run(45)
+    check(finished(bg) == 0 and field(bg.scene, "held") == true,
+        "nor one a sequence actor's own player has paused, as for an answer: it waits, it isn't held")
+    Fake.put(waits, "paused", false)
+    b:run(23)
+    check(finished(bg) == 1, "that player stopped, not paused: held, and ended 20 s on")
+    allErrors(b)
+    local c, _, cg = pair()
+    c:run(2)
+    hold(c, cg)
+    local _, other = Fake.sequenceActor(cg, named("Seq777"))
+    Fake.put(other, "paused", true)
+    c:run(23)
+    check(finished(cg) == 1, "a paused player of another sequence's is no wait of this scene's: ended at 20 s all the same")
+    allErrors(c)
+
+    -- The look at what FinishSequence takes fails: the call isn't made on a guess.
+    local w, _, wg = pair()
+    w:run(2)
+    hold(w, wg)
+    Fake.put(wg.scene, "finishThrows", true)
+    w:run(23)
+    check(finished(wg) == 0 and count(wg.logs, "That scene: what FinishSequence takes couldn't be read here, so it wasn't called; "
+        .. "your controls given back; the game still says a scene is on%.") == 1,
+        "the look at what FinishSequence takes fails: not called on a guess, the controls given back, and said")
+    allErrors(w)
+
+    -- The look for the paused ones is a search of every object: in a frame of its own, once a second, and with no
+    -- look lately nothing is known.
+    local d, _, dg = pair()
+    d:run(2)
+    hold(d, dg)
+    local game, looks, find = dg.env.PBZ.game, 0, dg.env.FindAllOf
+    dg.env.FindAllOf = function(class)
+        if class == "LevelSequenceActor" then
+            looks = looks + 1
+        end
+        return find(class)
+    end
+    game.searched()
+    local heldNow = game.sceneHeld()
+    check(looks == 1 and heldNow == false, "in a frame another search took, the paused ones aren't looked for (" .. looks
+        .. " search, the scene's own), and with no look yet nothing is known: not held")
+    dg.now = dg.now + 0.05
+    heldNow = game.sceneHeld()
+    check(looks == 2 and heldNow == true and game.maySearch() == false,
+        "50 ms on they are looked for (" .. looks .. " searches): none waits, held, and that frame is taken")
+    dg.now = dg.now + 0.5
+    heldNow = game.sceneHeld()
+    check(looks == 2 and heldNow == true, "not again within a second")
+    dg.now = dg.now + 4
+    game.searched()
+    heldNow = game.sceneHeld()
+    check(heldNow == false, "the last look more than 3 s old, and this frame taken: nothing known, not held")
+    allErrors(d)
+
+    -- A hold that comes and goes, never cured: twice each, and no more than twenty in one run of the game.
+    local r, _, rg = pair()
+    r:run(2)
+    for _ = 1, 11 do
+        hold(r, rg, { "Sequence" })
+        r:run(43)
+        Fake.put(rg.scene, "held", false)
+        r:run(1)
+    end
+    local tries = count(rg.logs, "ending it the game's own way")
+    check(tries == 20 and finished(rg) == 0,
+        "a hold that comes and goes eleven times, never cured: tried twice each, twenty times in the run at most (" .. tries .. ")")
+    check(count(rg.logs, "That was the 20th scene ended so in this run of the game: no more are") == 1, "and the log says that was the last")
+    allErrors(r)
+
+    -- A host's skip that never takes here is said, once; one whose scene ended by itself meanwhile isn't said later.
+    local k, kh, kg = pair()
+    local LINE = "The host skipped Seq303, and this world's scene couldn't be sent to its end in 10 s: yours plays on%."
+    k:run(2)
+    Session.scene(kh, true, "Seq303")
+    k:run(1)
+    Session.scene(kg, true, "Seq303")
+    Fake.put(kg.scene, "playerSequence", named("Seq299"))
+    k:run(0.5)
+    Session.scene(kh, false)
+    k:run(9)
+    check(count(kh.sent, "^E SCENE skip Seq303$") == 1 and (field(kg.scene, "skipped") or 0) == 0 and count(kg.logs, LINE) == 0,
+        "(the host skips a scene whose player here is another sequence's: not taken, and nothing said for 9 s)")
+    k:run(3)
+    check(count(kg.logs, LINE) == 1 and field(kg.scene, "playing") == true,
+        "after 10 s of trying: said in the log, and the guest's plays on")
+    k:run(15)
+    check(count(kg.logs, LINE) == 1, "once")
+    Session.scene(kg, false)
+    Fake.put(kg.scene, "playerSequence", nil)
+    k:run(2)
+    Session.scene(kh, true, "Seq304")
+    k:run(1)
+    Session.scene(kg, true, "Seq304")
+    Fake.put(kg.scene, "playerSequence", named("Seq299"))
+    k:run(0.5)
+    Session.scene(kh, false)
+    k:run(3)
+    Session.scene(kg, false)                -- (the guest's ends by itself before the 10 s are over)
+    Fake.put(kg.scene, "playerSequence", nil)
+    k:run(30)
+    Session.scene(kg, true, "Seq304")       -- (and plays again half a minute on)
+    k:run(3)
+    check(count(kh.sent, "^E SCENE skip Seq304$") == 1 and count(kg.logs, "The host skipped Seq304, and this world's scene couldn't be sent") == 0,
+        "a scene that ended by itself while a skip of it was tried: nothing said when it plays again later")
+    Session.scene(kg, false)
+    allErrors(k)
+
+    -- A ring wall's line. Its points are a rough ring: a round wall runs outside the straight lines between them.
+    local function ai(boss, state)
+        field(field(boss, "Controller"), "SGameAIComponent").CurrentStateTag = state
+            and { TagName = { ToString = function() return state end } } or nil
+    end
+    local function fe(pc)
+        return pc.env.PBZ.fightedge
+    end
+    -- A fight in a ring of wall (its points, and the line it really runs), shut for the fight, then down.
+    local function ringFight(pts, line)
+        local s, h, g = pair()
+        local hw = Fake.fogRing(h, pts, 100, line)
+        Fake.fogRing(g, pts, 100, line)
+        Session.moveTo(h, 2800, 3000)
+        Session.moveTo(g, 2700, 2800)
+        s:run(1)
+        local boss = Session.enemyOn(h, "boss")
+        ai(boss, "AI.State.Combat")
+        local walls = marks(h, "BP_FogDoor_C")
+        h.hudLayout:RegisterBossHPBar(boss)
+        hw["Close By Mob Script"](hw)
+        s:run(3, walls.each)
+        hw:OpenByMobScript()
+        s:run(3, walls.each)
+        return s, h, g, walls
+    end
+    local diamond, round = { { 4000, 3000 }, { 3000, 4000 }, { 2000, 3000 }, { 3000, 2000 } }, {}
+    for i = 0, 15 do
+        round[#round + 1] = { 3000 + 1000 * math.cos(i * math.pi / 8), 3000 + 1000 * math.sin(i * math.pi / 8) }
+    end
+    local o, oh, og, owalls = ringFight(diamond, round)
+    check(owalls.n >= 1 and owalls.unmarked == 0, "a fight's walls are looked for at its start, a search of every object: that frame is taken ("
+        .. owalls.n .. " searches, " .. owalls.unmarked .. " left free)")
+    check(fe(oh).warned == 0, "(a round wall, down, the host well inside it: nothing said)")
+    Session.moveTo(oh, 3650, 3650)
+    o:run(4)
+    check(fe(oh).warned == 0 and count(oh.logs, OUT) == 0,
+        "inside a round wall, but past the straight line between two of its points: not past the wall, nothing said")
+    Session.moveTo(oh, 3800, 3800)
+    o:run(4)
+    check(count(oh.logs, OUT) == 1 and count(og.logs, PARTNER_OUT) == 1, "past the wall itself: told, and the guest of it")
+    allErrors(o)
+    -- (A wall that bends in between two points: past its line there, yet inside its points' ring. Both must have it.)
+    local square = { { 2000, 2000 }, { 4000, 2000 }, { 4000, 4000 }, { 2000, 4000 } }
+    local dented = { { 2000, 2000 }, { 4000, 2000 }, { 4000, 4000 }, { 2000, 4000 }, { 2400, 3000 } }
+    local e, eh, eg = ringFight(square, dented)
+    Session.moveTo(eh, 2150, 3050)
+    e:run(4)
+    check(fe(eh).warned == 0, "past a wall that bends in between two points, yet inside its points' ring: not said, both must have it past")
+    Session.moveTo(eh, 1500, 3000)
+    e:run(4)
+    check(count(eh.logs, OUT) == 1 and count(eg.logs, PARTNER_OUT) == 1, "past both: told")
+    allErrors(e)
+
+    -- A partner's word of a lever is a search in the frame it comes: that frame is taken.
+    local q, qh, qg = pair()
+    local levers = {}
+    for _, pc in ipairs({ qh, qg }) do
+        local lv = Fake.switch(pc, "ABP_Switch_C", 330.0, 0.0, 100.0)
+        Fake.put(lv, "SwitchWithoutPlaySequence", function(self) Fake.put(self, "CurSwitchState", true) end)
+        levers[pc] = lv
+    end
+    q:run(3)
+    local sw = marks(qh, "PBZSwitchBase")
+    Fake.arrive(qg, levers[qg])
+    Fake.put(levers[qg], "CurSwitchState", true)
+    q:run(3, sw.each)
+    check(count(qg.sent, "^E SWO ABP_Switch_C$") == 1 and field(levers[qh], "CurSwitchState") == true and sw.n >= 1,
+        "(the guest pulls a lever: told, and open in the host's world; told " .. count(qg.sent, "^E SWO ") .. ", the host's "
+        .. tostring(field(levers[qh], "CurSwitchState")) .. ", " .. sw.n .. " searches)")
+    check(sw.unmarked == 0, "a partner's word of a lever, a search in the frame it comes: that frame is taken (" .. sw.n
+        .. " searches, " .. sw.unmarked .. " left free)")
+    allErrors(q)
+end
+
 local function lateJoiner()
     part("joining during a boss fight")
     local s = Session.new(SIM_SCRIPTS, { "Host", "Guest", "Guest", "Guest" }, true, ENEMIES)
@@ -21196,6 +21446,7 @@ return function(print_, scripts)
     aFightTheGameReset()
     aPlaceTheStoryChanges()
     oneSearchAFrame()
+    whatTheReadThroughFound()
     travel()
     hatred()
     focus()

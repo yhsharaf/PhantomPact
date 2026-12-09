@@ -499,6 +499,7 @@ return function(api)
                     end
                 end
             end
+            searched()          -- (a search in the frame the word comes, as a broken chain's: this frame is taken. 446)
         end
         local now = os.clock()
         for name in pairs(want) do
