@@ -180,6 +180,14 @@ sent as `D`, host `K` killed the client copy).
   leaves behind: stopped, not paused). Say what a word stands for where it's used: "no scene by name" was read
   as "the camera is on the player" and means less. And a fact taken from where something stands (the boss's
   side of a wall) is as good as the moment it's taken: keep the first, or ask again each time, on purpose.
+- Never hand UE4SS a Lua table for a callback (a delegate parameter) of a game function: hand nil, which means
+  none. UE4SS's code for a table there (every build from 2025-11-06 to its makers' fix of 2026-11-27, the 4.0.0
+  release and the build inside "UE4SS for Phantom Blade Zero" 1.0.3 among them) takes the table off Lua's stack
+  too soon and reads the next parameter as if it were the table: left-over memory, harmless on one PC and the end
+  of the game on another (454). The bench never showed it, in hundreds of calls. For a parameter that isn't a
+  number, a string, an object or a plain struct, read how UE4SS takes that kind from Lua (the `push_*property`
+  functions of its `LuaUObject.cpp`, at the commit its log names) before the first call: "it works on the bench"
+  doesn't clear a call that reads memory it shouldn't.
 
 ## PvP (`pvp.lua`, `PvP = On`)
 
