@@ -10,6 +10,9 @@ local passed
 if SIM_MODE == "two" then
     out("two players, old scripts against new:")
     passed = dofile(SIM_DIR .. "/two.lua")(out, SIM_OLD, scripts)
+elseif SIM_MODE == "mixed" then
+    out("two players, one on an older build's scripts:")
+    passed = dofile(SIM_DIR .. "/mixed.lua")(out, SIM_OLD, scripts)
 elseif SIM_MODE == "four" then
     out("four players:")
     passed = dofile(SIM_DIR .. "/four.lua")(out, SIM_OLD ~= "" and SIM_OLD or scripts)
@@ -27,7 +30,7 @@ elseif SIM_MODE == "compile" then
 elseif SIM_MODE == "scen" then
     passed = dofile(SIM_OLD)(out, scripts)
 else
-    error("two <old Scripts>, four, pvp or chaos [seeds]")
+    error("two <old Scripts>, mixed <old Scripts>, four, pvp or chaos [seeds]")
 end
 out(passed and "all passed" or "FAILED")
 return passed and "pass" or "fail"

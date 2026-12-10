@@ -10962,7 +10962,7 @@ local function followTheHost()
             "twenty-four not done, an optional one done among them, then one done: that one is no place in the story")
         allErrors(fg2)
         -- A row of the main story done is the world's place, whatever was left out before it: the real table has
-        -- whole regions of side quests between two rows of the main story (27 rows in a row before row 435, 40
+        -- whole regions of side quests between two rows of the main story (26 rows in a row before row 435, 39
         -- before row 572), and a world that left them alone is no less far on. The table here: after the late side
         -- quest's row, a row of the main story (45), a mark (46) and one more step (47).
         Fake.STORY_ROWS = Fake.storyRowsWithFarRow(true)
@@ -11000,6 +11000,44 @@ local function followTheHost()
             and not ffg.storyMarks["far.eye"],
             "that step done without the main story's row before it is no place in the story: the host stands at row 8")
         allErrors(ff)
+        -- A row that lists an earlier row's steps again is no row of its own: it is done when the earlier one is,
+        -- wherever the world stands. The real table has the dream realm's hub so, one step at rows 180, 362 and 513,
+        -- a row for each way in: entered at row 180, in the story's order, rows 362 and 513 read done with it, and
+        -- with the story at rows 303 to 311 row 362 stood near enough to be taken for the place. The table here: the
+        -- road's eighteenth step (row 30) is row 2's step again.
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(false, { [30] = 2 })
+        local fh, fhh, fhg = pair(nil, function(ph, pg)
+            ph.storyUpTo(8)                     -- (row 2 done, so row 30 reads done: eighteen rows not done before it)
+            pg.storyUpTo(3)                     -- (the same here)
+        end)
+        fh:run(50)
+        check(count(fhh.logs, "Story: your point is row 8, ") == 1 and count(fhh.logs, "Story: your point is row 30, ") == 0,
+            "a row that lists an earlier row's step again, done with it, is no place in the story: the host stands at row 8")
+        check(fhg.storyMarks["camp.arrived"] == true and not fhg.storyMarks["UI.VisibilityTag.Shop"]
+            and not fhg.storyMarks["road.gate"],
+            "and a guest behind it, with that row done as well, takes the mark on the way to the host's place and none past it")
+        allErrors(fh)
+        -- Nor is it a row not done, in a run of them: row 13's step again at row 30, neither done, and the twenty-
+        -- three other rows not done before row 36 are twenty-three.
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(false, { [30] = 13 })
+        local fi, fih = pair(nil, function(ph)
+            ph.storyUpTo(8)                     -- (not done from here: row 10, the road's first seventeen, row 30, five more)
+            ph.storyStep("Road-24", "1", 1)     -- (row 36)
+        end)
+        fi:run(25)
+        check(count(fih.logs, "Story: your point is row 36, ") == 1,
+            "not done, it's no part of a run of rows not done: twenty-three others before a row done, and that row is the point")
+        allErrors(fi)
+        -- The first row of a step that counts is a row of its own: an optional row's step (row 11) at row 30 again.
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(false, { [30] = 11 })
+        local fj, fjh = pair(nil, function(ph)
+            ph.storyUpTo(8)
+            ph.storyStep("Well-Ask", "3-A", 1)  -- (rows 11 and 30)
+        end)
+        fj:run(25)
+        check(count(fjh.logs, "Story: your point is row 30, ") == 1,
+            "a row that lists an optional row's step again is that step's first row that counts: done, it is the point")
+        allErrors(fj)
         Fake.STORY_ROWS = keep
     end
 end
@@ -19888,6 +19926,19 @@ local function watchingTogether()
         end)
         check(down(bg, bbegun),
             "seven steps further on than its host, and seven late side quests' rows done besides: those aren't counted, set down")
+        -- A row that lists an earlier row's step again (the real table's rows 362 and 513) is the last row done all
+        -- the same, the word a build before 1.7.9 reads; the point, short of it, goes after it.
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(false, { [30] = 2 })
+        local eh, eg, ebegun = far(8, false, 8)
+        check(count(eh.sent, "^E SCENE on Seq014 2000 0 %S+ %S+ 30$") == 1 and count(eh.sent, "^E SCENE pt Seq014 8$") == 1,
+            "a host whose last row done is a row listed again tells its scene with that row, 30, and its point, 8, after it")
+        check(down(eg, ebegun), "and a guest at its place is set down for the scene")
+        -- Nor is such a row a step of the story: twelve steps past its host and one row listed again among them, a
+        -- guest is twelve steps on.
+        Fake.STORY_ROWS = Fake.storyRowsWithFarRow(false, { [20] = 2 })
+        _, bg, bbegun = far(8, false, 24)
+        check(down(bg, bbegun),
+            "twelve steps further on than its host, a row listed again done among them: that row isn't counted, set down")
         Fake.STORY_ROWS = keep
     end
 

@@ -46,13 +46,16 @@ before it was. `party-bench.ps1 -Guests 5` is a party of six; `-EnemyEvery` sets
     .\tools\netlab\party-bench.ps1 -Delay 20 -Jitter 5 -Loss 1
     python -I tools\netlab\luasim.py four
     python -I tools\netlab\luasim.py two <old mod\PBZCoop\Scripts>
+    python -I tools\netlab\luasim.py mixed <old mod\PBZCoop\Scripts>
     .\tools\netlab\wirecheck.ps1 -Old <old native>
     python -I tools\netlab\eventcheck.py
 
 `party-bench.ps1` is a host and three guests as separate processes, each guest through a bad connection of its own. `luasim.py`
 runs the mod's real Lua with no game: `sim\` is a stand-in for UE4SS, for the game and for the relay, one PC each, four in one
 process. `four` checks the rules. `two` plays one story, with PvP and Revive too, on an old version of the scripts and this one, and
-every game call, event and log line must match. `wirecheck.ps1` does that for the relay: every packet of a two-player session,
+every game call, event and log line must match. `mixed` puts the two versions in one session, one PC on each, the old one as
+host and then as guest: what each tells the other of its place in the story, and what each does with it (written against
+1.7.8's scripts). `wirecheck.ps1` does that for the relay: every packet of a two-player session,
 byte for byte, against an old `native` folder. `eventcheck.py` is one handler per event name, and a handler for every event sent:
 a second handler on a name quietly drops the first, unless it keeps that one and calls it, as moves.lua does.
 

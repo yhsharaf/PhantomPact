@@ -71,14 +71,22 @@ return function(api)
         end
         local quests, optional = column("q"), column("o")
         local out = { count = #DATA.rows, quests = {}, marks = nil, check = #DATA.rows }
+        local listed = {}                       -- the steps of the rows so far that aren't optional, each row's as one text
         for i = 1, out.count do
             local needs = (quests[i] or "") ~= "" and steps(quests[i])
             if needs then
                 local main = false              -- a step of the main story among them ("MainCh2-...": frontOf)
-                for _, need in ipairs(needs) do
+                local names = {}
+                for n, need in ipairs(needs) do
                     main = main or need.quest:find("^MainCh") ~= nil
+                    names[n] = need.quest .. "_" .. need.branch .. (need.finish and "_2" or "_1")
                 end
-                out.quests[#out.quests + 1] = { i = i, needs = needs, optional = optional[i] == "True", main = main }
+                local key = table.concat(names, ",")
+                local isOptional = optional[i] == "True"
+                -- again: the very steps of an earlier row, listed again (frontOf).
+                out.quests[#out.quests + 1] = { i = i, needs = needs, optional = isOptional, main = main,
+                    again = not isOptional and listed[key] == true }
+                listed[key] = listed[key] or not isOptional
                 for b in quests[i]:gmatch(".") do
                     out.check = (out.check * 31 + b:byte()) % 2147483647
                 end
@@ -215,25 +223,38 @@ return function(api)
     -- reached. Among the rows those saves had done in order, the longest run not done was 10. (456.)
     -- A row of the main story done is the world's place whatever was left out before it, and the rows after it count
     -- again. The main story is one line: in both logs its rows were done in the table's order, the last of them
-    -- behind the point all evening. And whole regions' rows are side quests, a player's to leave alone: 27 rows in
-    -- a row between the main story's rows 314 and 435 (the camp's and the lake's), 40 between 435 and 572. By the
-    -- long run alone a world that left those alone would stand at row 314 to the story's end, and its guests would
-    -- get none of the marks past it (the snake's eye, three regions' maps).
-    -- With the point, the last row done however far: what every build before 1.7.9 calls a world's point, tells and
-    -- reads.
+    -- behind the point all evening. And whole regions' rows are side quests, a player's to leave alone: 26 rows in
+    -- a row between the main story's rows 314 and 435 (the camp's and the lake's), 39 between 435 and 572. By the
+    -- long run alone a world that left those alone would stand at row 314 to the story's end: its guests would never
+    -- get the snake's eye (row 436, the one mark past row 313 that sets anything: a region's map row sets nothing
+    -- here, see applyRow), and a guest of its with those regions' side quests done would read as past its every
+    -- scene.
+    -- A row that lists an earlier row's very steps again is no row of its own for any of this, done or not: it is
+    -- done when the earlier one is, wherever the world stands. The real table has the dream realm's hub so, one
+    -- step at rows 180, 362 and 513, a row for each way in (each with its own door's tags). Entered from Lujia
+    -- village's well, in the story's order, rows 362 and 513 read done with it: in the guest's log of 11-26 the three
+    -- turn done in one line. With the story done as far as row 303 or further, row 362 stood fewer than 24 rows on
+    -- and was taken for the place, and a guest behind was given the snake's tongue and fang (312, 313) before its
+    -- host had them.
+    -- With the point, the last row done however far, listed again or not: what every build before 1.7.9 calls a
+    -- world's point, tells and reads.
     local FAR_ROWS = 24             -- this many rows in a row not done: what's done past them is no place in the story
     local function frontOf(done)
         local point, last, run, far = 0, 0, 0, false
         for k, row in ipairs(rows.quests) do
             if not row.optional then
-                if not done[k] then
-                    run = run + 1
-                    far = far or run >= FAR_ROWS
-                else
+                if done[k] then
                     last = row.i
-                    far = far and not row.main
-                    if not far then
-                        point, run = row.i, 0
+                end
+                if not row.again then
+                    if not done[k] then
+                        run = run + 1
+                        far = far or run >= FAR_ROWS
+                    else
+                        far = far and not row.main
+                        if not far then
+                            point, run = row.i, 0
+                        end
                     end
                 end
             end
@@ -1737,7 +1758,8 @@ return function(api)
 
     -- For tests and the eval command. point(): this world's point as the host would tell it, read all at once; with
     -- it how many quest rows are done, which, and the last one done however far (frontOf). Given a row, also how
-    -- many steps this world has done past it, as far as its own point and optional ones aside (joinScene).
+    -- many steps this world has done past it, as far as its own point, optional ones and rows listed again aside
+    -- (joinScene).
     function story.point(past)
         if not (readTable() and narrative()) then
             return nil
@@ -1758,7 +1780,7 @@ return function(api)
         if past then
             ahead = 0
             for k, row in ipairs(rows.quests) do
-                if done[k] and not row.optional and row.i > past and row.i <= point then
+                if done[k] and not row.optional and not row.again and row.i > past and row.i <= point then
                     ahead = ahead + 1
                 end
             end
